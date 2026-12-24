@@ -2,10 +2,10 @@
 Description=Configure the fixture qdbd node at first boot
 After=cloud-config.service network-online.target
 Wants=network-online.target
-# qdbd needs its configuration, and the node component of qdb-observability
-# needs the monitoring user's key to be published.
+# The node component of qdb-observability comes after this only so that it
+# finds the monitoring user's key at its first try. It does not require this
+# unit: when this one fails, the host metrics and the logs still flow.
 Before=qdbd.service qdb-observability-node.service
-ConditionPathExists=/etc/qdb-fixture/fixture.env
 
 [Service]
 Type=oneshot
