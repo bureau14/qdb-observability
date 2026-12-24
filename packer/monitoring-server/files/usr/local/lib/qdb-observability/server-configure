@@ -276,15 +276,14 @@ reset_admin_password() {
 
 # apply_admin_password SECRET_ID
 # Grafana must never create its admin user with a password that is not in
-# the secret, so while its database has no user this waits for the secret for
-# as long as it takes. Once it has users the admin has a password: a secret
+# the secret, so while its database has no user a secret that cannot be read
+# is a failure. The unit then keeps Grafana down and tries again until it
+# succeeds. Once the database has users the admin has a password: a secret
 # that cannot be read then costs only the chance to change it, and Grafana
 # starts.
 apply_admin_password() {
   if ! has_users; then
-    until password=$(admin_password "$1" 300); do
-      warn "cannot read or fill the secret $1; Grafana waits for it"
-    done
+    password=$(admin_password "$1" 120) || die "cannot read or fill the secret $1; Grafana waits for it"
     write_password_file "$password"
     return 0
   fi
