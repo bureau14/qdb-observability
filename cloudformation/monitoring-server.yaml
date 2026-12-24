@@ -5,15 +5,20 @@
 # The stack name plays the role of the Terraform variable "name", and the tags
 # of the stack play the role of "tags". The stack needs CAPABILITY_IAM.
 #
-# Where this template differs from the Terraform module, because
+# Where this template differs from the Terraform module, mostly because
 # CloudFormation leaves no other way. Each is explained here or at its place
 # below:
 #
 # - ServerAvailabilityZone is a parameter. Terraform reads the zone from the
 #   subnet.
+# - Numbers and the switch are strings, see the storage parameters. The
+#   accepted values are the same.
+# - Terraform looks up the subnet, the image and the instance type and refuses
+#   a combination that cannot work. The Rules below can check only the VPC and
+#   the zone of the subnet. The README has the other checks as commands.
 # - A change that replaces the instance (a new AMI, private IP or root volume
 #   size) takes two updates, see ServerInstanceEnabled. Terraform needs one
-#   apply.
+#   apply, and enlarges the root volume in place.
 # - Every change of ServerPrivateIp replaces the network interface, also
 #   emptying it, which gives the server a new address. Terraform keeps the
 #   interface when the value is emptied or set to the address it has.
@@ -21,13 +26,22 @@
 #   10.0.1.5/16. Terraform refuses it.
 # - The secret, the role, the instance profile and the security groups get
 #   names that CloudFormation generates from the stack name. Terraform names
-#   them "<name>-...". The Name tags are the same.
+#   them "<name>-...", with the name cut to 30 characters for the role and the
+#   profile, and with "qdb-" in front of a security group name that would
+#   start with "sg-". The Name tags are the same.
+# - The permissions of the role are part of the role. In Terraform they are a
+#   resource of their own.
 # - A rule that someone adds by hand to the ingest clients group stays.
 #   Terraform removes it at the next apply.
-# - A new zone replaces the data volume and leaves the old data in a
-#   snapshot. Terraform ignores a changed zone.
+# - A changed ingress source replaces its rule. Terraform changes the rule in
+#   place.
+# - A move to another zone or KMS key fails during the update, which is then
+#   rolled back. Terraform refuses it at plan time.
+# - The output InstanceId does not exist while the instance is disabled. In
+#   Terraform its value is null.
 # - Security group rules and the instance profile have no tags, because their
-#   CloudFormation types take none.
+#   CloudFormation types take none. CloudFormation adds aws:cloudformation:
+#   tags of its own to the other resources.
 # - The root volume gets the tags of the instance at creation only.
 # - The ingest clients group has an egress rule to the loopback range in
 #   place of no egress rule, and the egress rule of the server group is
@@ -416,10 +430,11 @@ Resources:
           Value: !Sub "${AWS::StackName}-server"
 
   # Membership is the permission: whoever carries this group may write metrics
-  # and logs. The two ports have no authentication and also serve the query and
-  # admin APIs, so a member can read everything that is stored and may be able
-  # to delete logs. Attaching the group to a QuasarDB node opens nothing on
-  # that node.
+  # and logs. The two ports have no authentication and serve more than the push
+  # APIs: a member can also read everything that is stored, and can call the
+  # operational endpoints of Loki, which flush it or shut its ingester down. It
+  # cannot delete logs, because the image disables the delete API of Loki.
+  # Attaching the group to a QuasarDB node opens nothing on that node.
   # The loopback rule stands for "no egress". Without any egress rule here the
   # group would keep EC2's allow-all default and widen the egress of every node
   # that carries it. Terraform can create the group empty.
