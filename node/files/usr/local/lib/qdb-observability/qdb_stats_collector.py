@@ -36,13 +36,13 @@ DEFAULT_LISTEN_ON = "127.0.0.1:2836"
 
 E_OK = 0
 E_ALIAS_NOT_FOUND = 0xB1000008
+E_ALIAS_ALREADY_EXISTS = 0xB1000009
 E_INCOMPATIBLE_TYPE = 0xB1000022
 E_OK_CREATED = 0xB0000032
 
-PROBE_ALIAS = "qdb-observability.write-probe"
-PROBE_TTL_MS = 60000
-# How long a statistic without a declared type keeps that answer.
-META_RECHECK_S = 600
+NEVER_EXPIRES = 0
+# Random, so that an entry of this name can only come from this process.
+PROBE_ALIAS = "qdb-observability.write-probe.%s" % uuid.uuid4()
 
 
 class QdbError(Exception):
@@ -88,8 +88,8 @@ def load_api(path):
     a.qdb_direct_int_get.argtypes = [c_void_p, c_char_p, POINTER(c_int64)]
     a.qdb_direct_blob_get.restype = c_uint32
     a.qdb_direct_blob_get.argtypes = [c_void_p, c_char_p, POINTER(c_void_p), POINTER(c_size_t)]
-    a.qdb_direct_blob_update.restype = c_uint32
-    a.qdb_direct_blob_update.argtypes = [c_void_p, c_char_p, c_void_p, c_size_t, c_int64]
+    a.qdb_direct_blob_put.restype = c_uint32
+    a.qdb_direct_blob_put.argtypes = [c_void_p, c_char_p, c_void_p, c_size_t, c_int64]
     a.qdb_direct_remove.restype = c_uint32
     a.qdb_direct_remove.argtypes = [c_void_p, c_char_p]
     return a
@@ -272,15 +272,21 @@ def read_statistics(api, s, cache):
 def probe_writable(api, s):
     """Writes and removes one small entry in the node's local storage.
 
-    The entry expires by itself, so a failed removal cannot leave it behind.
+    Returns (writable, reason). The write only creates, so it can never
+    replace an entry. The direct API ignores an expiry, so an entry that
+    could not be removed stays: that counts as a failed probe, and the next
+    probe finds the entry and removes it.
     """
     payload = b"probe"
     buf = ctypes.create_string_buffer(payload, len(payload))
-    expiry_ms = int(time.time() * 1000) + PROBE_TTL_MS
-    code = api.qdb_direct_blob_update(s.direct, PROBE_ALIAS.encode(), buf, len(payload), expiry_ms)
-    if code not in (E_OK, E_OK_CREATED):
-        return False, error_text(api, code)
-    api.qdb_direct_remove(s.direct, PROBE_ALIAS.encode())
+    check_deadline(s)
+    code = api.qdb_direct_blob_put(s.direct, PROBE_ALIAS.encode(), buf, len(payload), NEVER_EXPIRES)
+    if code not in (E_OK, E_OK_CREATED, E_ALIAS_ALREADY_EXISTS):
+        return False, "write %s: %s" % (PROBE_ALIAS, error_text(api, code))
+    check_deadline(s)
+    code = api.qdb_direct_remove(s.direct, PROBE_ALIAS.encode())
+    if code != E_OK:
+        return False, "remove %s: %s" % (PROBE_ALIAS, error_text(api, code))
     return True, ""
 
 
