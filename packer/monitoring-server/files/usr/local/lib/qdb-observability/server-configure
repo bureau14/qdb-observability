@@ -25,6 +25,9 @@ PASSWORD_FILE=$RUN/grafana-admin-password
 # Exists while that file holds what the secret held at the last start.
 PASSWORD_IS_CURRENT=$RUN/grafana-admin-password.current
 ADMIN_USER='admin'
+# grafana.ini reads the key that encrypts credentials in the database here.
+ENCRYPTION_KEY_FILE=$DATA/grafana-secret-key
+GRAFANA_DEFAULTS=/usr/share/grafana/conf/defaults.ini
 MAX_RETENTION_DAYS=3650
 
 warn() {
@@ -280,12 +283,19 @@ has_users() {
   echo unknown
 }
 
+# write_for_grafana FILE VALUE
+# Replaces the file in one step. Only root and grafana can read it.
+write_for_grafana() {
+  (umask 077 && printf '%s' "$2" >"$1.new")
+  chown root:grafana "$1.new"
+  chmod 0640 "$1.new"
+  sync "$1.new"
+  mv -f "$1.new" "$1"
+}
+
 # write_password_file PASSWORD
 write_password_file() {
-  (umask 077 && printf '%s' "$1" >"$PASSWORD_FILE.new")
-  chown root:grafana "$PASSWORD_FILE.new"
-  chmod 0640 "$PASSWORD_FILE.new"
-  mv -f "$PASSWORD_FILE.new" "$PASSWORD_FILE"
+  write_for_grafana "$PASSWORD_FILE" "$1"
 }
 
 # reset_admin_password PASSWORD
@@ -347,6 +357,32 @@ configure_password() {
   esac
 }
 
+# --- Grafana encryption key ------------------------------------------------------
+
+# The value of secret_key in the section [security] of Grafana's defaults.
+default_encryption_key() {
+  awk '/^\[/ { s = $0 } s == "[security]" && $1 == "secret_key" { print $3; exit }' "$GRAFANA_DEFAULTS"
+}
+
+# Grafana encrypts the credentials in its database with this key. It stays
+# beside the database on the data volume, because the one is of no use
+# without the other. A database that was made before this file existed was
+# encrypted with the key that Grafana ships, which is no secret, and keeps
+# it: a new key would make those credentials unreadable.
+ensure_encryption_key() {
+  [ ! -s "$ENCRYPTION_KEY_FILE" ] || return 0
+  case "$(has_users)" in
+    no) k=$(new_password) ;;
+    yes)
+      warn "the Grafana database is older than its encryption key file; it keeps the public default key"
+      k=$(default_encryption_key)
+      [ -n "$k" ] || die "cannot find the default key in $GRAFANA_DEFAULTS"
+      ;;
+    *) die "cannot choose an encryption key: the Grafana database cannot be read" ;;
+  esac
+  write_for_grafana "$ENCRYPTION_KEY_FILE" "$k"
+}
+
 # --- alert notifications ---------------------------------------------------------
 
 # write_notifications TOPIC_ARN
@@ -376,6 +412,7 @@ QDB_OBS_NAME=$name
 EOF
 
   write_notifications "$topic_arn"
+  ensure_encryption_key
   prepare_admin_password "$secret_id"
 
   echo "server-configure: alerts to ${topic_arn:-nowhere}"
