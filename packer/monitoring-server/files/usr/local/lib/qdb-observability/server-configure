@@ -188,8 +188,10 @@ write_first_value() {
 }
 
 # password_in SECRET_VALUE
-# The value must have the form {"username": ..., "password": "..."}. Any
-# other value is refused, so that a slip in it never becomes the password.
+# The value must be a JSON object with a text "password", the form
+# {"username": ..., "password": "..."} that this script writes. The username
+# is not read. Any other value is refused, so that a slip in it never becomes
+# the password.
 # Refused as well is a password that Grafana would refuse or change: it wants
 # 4 bytes, reads one line, and trims the password file.
 password_in() {
