@@ -11,6 +11,14 @@ Before=grafana-server.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# A first boot waits for the secret for as long as it takes.
-TimeoutStartSec=infinity
+# A first boot needs the secret. One try takes about two minutes and then
+# fails, so that the boot completes without Grafana. systemd tries again
+# until the secret can be read.
+TimeoutStartSec=600
+Restart=on-failure
+RestartSec=30
 ExecStart=/usr/local/lib/qdb-observability/server-configure grafana
+# The first failure cancelled the start of Grafana, and nothing else would
+# start it after a later success. It starts once this unit is done, hence
+# --no-block.
+ExecStartPost=/usr/bin/systemctl --no-block start grafana-server.service
