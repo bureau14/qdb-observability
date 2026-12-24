@@ -34,7 +34,7 @@ install_quasardb() {
 reset_quasardb() {
   systemctl stop qdbd.service
   rm -f /etc/qdb/qdbd.conf /etc/qdb/users.conf /etc/qdb/*.key /usr/share/qdb/cluster_public.key
-  rm -rf /var/lib/qdb/* /var/log/qdb/*
+  find /var/lib/qdb /var/log/qdb -mindepth 1 -delete
 }
 
 # This is all that a QuasarDB image build does to become observable.
