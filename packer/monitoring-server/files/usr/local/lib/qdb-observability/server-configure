@@ -300,16 +300,36 @@ write_password_file() {
   write_for_grafana "$PASSWORD_FILE" "$1"
 }
 
+# admin_has_password
+# Whether the user with id 1 is an admin whose stored password is that of the
+# password file. Grafana stores the PBKDF2 hash that this computes.
+admin_has_password() {
+  runuser -u grafana -- python3 - "$DATA/grafana/grafana.db" "$PASSWORD_FILE" <<'EOF'
+import hashlib, sqlite3, sys
+try:
+    db = sqlite3.connect("file:%s?mode=rw" % sys.argv[1], uri=True, timeout=10)
+    row = db.execute("select password, salt from user where id = 1 and is_admin = 1").fetchone()
+except sqlite3.Error as e:
+    sys.exit("server-configure: cannot read the Grafana database: %s" % e)
+password = open(sys.argv[2], "rb").read()
+stored = row and hashlib.pbkdf2_hmac("sha256", password, row[1].encode(), 10000, 50).hex() == row[0]
+sys.exit(0 if stored else 1)
+EOF
+}
+
 # reset_admin_password PASSWORD
 # An existing Grafana database keeps the password it has, so it is set there
 # directly. A new one takes it from the password file. The command sets the
 # password of the user with id 1, the admin that Grafana made, whatever its
-# login is now. It exits with 0 also when it could not change anything, for
-# example because that user is gone, so only its confirmation counts.
+# login is now. It exits with 0 also when it changed nothing, for example
+# because that user is gone, and it confirms nothing when the password
+# already was this one (Grafana 13.4.1). So what the database holds
+# afterwards decides.
 reset_admin_password() {
   printf '%s' "$1" | runuser -u grafana -- sh -c \
     'cd /usr/share/grafana && exec grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini admin reset-admin-password --password-from-stdin' \
-    2>/dev/null | grep 'Admin password changed successfully' >/dev/null
+    >/dev/null 2>&1 || return 1
+  admin_has_password
 }
 
 # prepare_admin_password SECRET_ID
@@ -352,7 +372,7 @@ configure_password() {
     yes)
       password=$(cat "$PASSWORD_FILE")
       reset_admin_password "$password" ||
-        die "the admin password was not changed: Grafana did not confirm it; is the user with id 1 still an admin?"
+        die "the admin password was not changed: the database does not hold it afterwards; is the user with id 1 still an admin?"
       echo "server-configure: the admin password is the one of the secret"
       ;;
     *) die "the admin password was not changed: the Grafana database cannot be read" ;;
