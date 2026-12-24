@@ -4,9 +4,16 @@ Requires=qdb-fixture.service
 After=qdb-fixture.service qdb_rest.service
 
 [Service]
+# A user of its own, which can read the workload user's key and no other.
+User=qdbworkload
 ExecStart=/usr/local/lib/qdb-fixture/workload-rest
 Restart=always
 RestartSec=10
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
 
 [Install]
 WantedBy=multi-user.target
