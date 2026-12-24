@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A small, endless workload through the REST API on this host: logs in as
 the workload user, runs a query every two seconds, and sends a query that
-fails every now and then so that errors show up too.
+fails every now and then so that errors show up too. Any other failure goes
+to the journal of this unit.
 """
 
 import json
@@ -17,10 +18,18 @@ QUERY = "SELECT count(price), avg(price), sum(volume) FROM fixture_ticks IN RANG
 FAILING_QUERY = "SELECT count(price) FROM fixture_no_such_table IN RANGE(now, -10min)"
 FAILING_EVERY = 30
 
-# qdb_rest makes a self-signed certificate at every start.
+# WARNING, do not copy this to a client of another host: the certificate is
+# not checked, and the login below sends the user's private key to whoever
+# answers. It is tolerable here only because the server is on this host's
+# loopback address, with a self-signed certificate that it makes anew at
+# every start.
 TLS = ssl.create_default_context()
 TLS.check_hostname = False
 TLS.verify_mode = ssl.CERT_NONE
+
+
+def log(message):
+    print(f"workload-rest: {message}", flush=True)
 
 
 def post(path, body, token=None):
@@ -41,13 +50,27 @@ def run(query, token):
 
 
 def step(n, token):
-    """Runs one query and returns the token to use next: None after a 401."""
+    """Runs one query and returns the token to use next: None after a 401.
+    Only the query that is meant to fail may fail without a word."""
+    must_fail = n % FAILING_EVERY == 0
     try:
-        run(FAILING_QUERY if n % FAILING_EVERY == 0 else QUERY, token)
+        run(FAILING_QUERY if must_fail else QUERY, token)
     except urllib.error.HTTPError as e:
         if e.code == 401:
             return None
+        if not must_fail:
+            raise
+    else:
+        if must_fail:
+            log("the query of a table that does not exist succeeded")
     return token
+
+
+def describe(error):
+    """An HTTP error with the start of its body, which carries the reason."""
+    if isinstance(error, urllib.error.HTTPError):
+        return f"{error}: {error.read(500).decode(errors='replace')}"
+    return str(error)
 
 
 def main():
@@ -56,8 +79,10 @@ def main():
         n += 1
         try:
             token = step(n, token or login())
-        except OSError as e:
-            print(f"workload-rest: {e}", flush=True)
+        except (OSError, ValueError, KeyError) as e:
+            # The next round logs in again: the session may be what failed.
+            log(describe(e))
+            token = None
             time.sleep(10)
         time.sleep(2)
 
