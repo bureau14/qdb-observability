@@ -51,6 +51,14 @@ class CheckError(Exception):
     """A reason why a request, a variable or a query cannot be evaluated."""
 
 
+class Unavailable(CheckError):
+    """The server does not answer, which can pass, as while it starts."""
+
+
+# What reading a decoded response raises when it does not have the expected form.
+UNEXPECTED_RESPONSE = (KeyError, IndexError, TypeError, AttributeError, ValueError)
+
+
 # --- Grafana HTTP API --------------------------------------------------------
 
 # request(path, body=None) -> decoded JSON. The body turns it into a POST.
@@ -60,12 +68,19 @@ RETRY_DELAYS_S = (1, 2, 4, 8, 15)
 RETRY_STATUS = (502, 503, 504)
 
 
+def clip(text: Any, limit: int = 300) -> str:
+    """Text of the server on one printable line of bounded length."""
+    printable = "".join(c if c.isprintable() else " " for c in str(text)[: 10 * limit])
+    line = " ".join(printable.split())
+    return line if len(line) <= limit else line[:limit] + "..."
+
+
 def error_text(body: bytes) -> str:
     try:
         d = json.loads(body)
-        return str(d.get("message") or d.get("error") or d)
+        return clip(d.get("message") or d.get("error") or d)
     except (ValueError, AttributeError):
-        return body.decode("utf-8", "replace").strip()[:300]
+        return clip(body.decode("utf-8", "replace"))
 
 
 def has_query_results(body: bytes) -> bool:
@@ -76,25 +91,56 @@ def has_query_results(body: bytes) -> bool:
         return False
 
 
+class RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """urllib would send the password along to wherever a redirect points."""
+
+    def redirect_request(self, *_: Any) -> None:
+        return None
+
+
+OPENER = urllib.request.build_opener(RefuseRedirects)
+
+
+def fetch_once(r: urllib.request.Request, timeout_s: float) -> bytes:
+    try:
+        with OPENER.open(r, timeout=timeout_s) as response:
+            return response.read()
+    except urllib.error.HTTPError as e:
+        if 300 <= e.code < 400:
+            target = clip(e.headers.get("Location"))
+            raise CheckError(f"HTTP {e.code}: redirects are not followed, this one leads to {target}")
+        body = e.read()
+        if has_query_results(body):
+            return body
+        kind = Unavailable if e.code in RETRY_STATUS else CheckError
+        raise kind(f"HTTP {e.code}: {error_text(body)}")
+    except (OSError, http.client.HTTPException) as e:
+        # HTTPException: an answer that was cut off, as at a restart.
+        raise Unavailable(clip(e) or type(e).__name__)
+
+
 def fetch(r: urllib.request.Request) -> bytes:
     """Send a request. A Grafana that is restarting is retried."""
-    for delay in (*RETRY_DELAYS_S, None):
+    for delay in RETRY_DELAYS_S:
         try:
-            with urllib.request.urlopen(r, timeout=60) as response:
-                return response.read()
-        except urllib.error.HTTPError as e:
-            body = e.read()
-            if has_query_results(body):
-                return body
-            reason = f"HTTP {e.code}: {error_text(body)}"
-            retry = e.code in RETRY_STATUS
-        except (OSError, http.client.HTTPException) as e:
-            # HTTPException: an answer that was cut off, as at a restart.
-            reason, retry = str(e) or type(e).__name__, True
-        if delay is None or not retry:
-            raise CheckError(reason)
-        time.sleep(delay)
-    raise AssertionError("unreachable")
+            return fetch_once(r, timeout_s=60)
+        except Unavailable:
+            time.sleep(delay)
+    return fetch_once(r, timeout_s=60)
+
+
+def wait_for_grafana(url: str, seconds: float) -> None:
+    """Return once Grafana answers. The request carries no password."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            fetch_once(urllib.request.Request(f"{url}/api/health"), timeout_s=10)
+            return
+        except Unavailable as e:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise Unavailable(f"Grafana does not answer: {e}")
+            time.sleep(min(left, 3))
 
 
 def connect(url: str, user: str, password: str) -> Request:
@@ -103,7 +149,7 @@ def connect(url: str, user: str, password: str) -> Request:
 
     def request(path: str, body: Any = None) -> Any:
         data = None if body is None else json.dumps(body).encode()
-        raw = fetch(urllib.request.Request(url.rstrip("/") + path, data, headers))
+        raw = fetch(urllib.request.Request(url + path, data, headers))
         try:
             return json.loads(raw)
         except ValueError:
@@ -671,7 +717,7 @@ def read_result(ref: str, result: Optional[Dict[str, Any]]) -> Outcome:
     if result is None:
         return Outcome(ref, ERROR, message="Grafana returned no result for this query")
     if result.get("error"):
-        return Outcome(ref, ERROR, message=" ".join(str(result["error"]).split()))
+        return Outcome(ref, ERROR, message=clip(result["error"]))
     counts = [c for c in map(count_frame, result.get("frames") or []) if c[0]]
     if not counts:
         return Outcome(ref, NO_DATA, message="no data")
@@ -875,14 +921,47 @@ def positive_int(text: str) -> int:
     return n
 
 
+def not_negative_int(text: str) -> int:
+    n = int(text)
+    if n < 0:
+        raise argparse.ArgumentTypeError("must not be negative")
+    return n
+
+
+def base_url(text: str) -> str:
+    """The URL without a trailing slash. A refused one can hold a password and is not repeated."""
+    try:
+        u = urllib.parse.urlsplit(text)
+        # Reading the port is what validates it.
+        valid = u.scheme in ("http", "https") and u.hostname and u.port != 0
+    except ValueError:
+        valid = False
+    if not valid or "@" in text or "?" in text or "#" in text or re.search(r"\s", text):
+        raise argparse.ArgumentTypeError("expected a URL such as http://10.0.0.10:3000")
+    return text.rstrip("/")
+
+
+def add_connection_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--grafana", required=True, type=base_url, metavar="URL")
+    p.add_argument("--user", default="admin")
+    p.add_argument(
+        "--password-file", metavar="FILE", help="without it the password is read from GRAFANA_PASSWORD"
+    )
+    p.add_argument(
+        "--wait",
+        type=not_negative_int,
+        default=30,
+        metavar="SECONDS",
+        help="how long to wait for Grafana to answer (default: %(default)s)",
+    )
+
+
 def parse_arguments(argv: List[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description="Check that every panel of every dashboard in a Grafana folder returns data.",
-        epilog="Without --password-file the password is read from GRAFANA_PASSWORD.",
+        epilog="Exit status: 0 passed, 1 a check failed, 2 the check could not run.",
     )
-    p.add_argument("--grafana", required=True, metavar="URL")
-    p.add_argument("--user", default="admin")
-    p.add_argument("--password-file", metavar="FILE")
+    add_connection_arguments(p)
     p.add_argument("--folder", default="QuasarDB", help="folder title (default: %(default)s)")
     p.add_argument("--range-minutes", type=positive_int, default=60, metavar="N")
     p.add_argument(
@@ -902,10 +981,15 @@ def read_password(path: Optional[str]) -> str:
     if path:
         try:
             with open(os.path.expanduser(path), encoding="utf-8") as f:
-                return f.read().rstrip("\r\n")
+                password = f.read().rstrip("\r\n")
         except OSError as e:
             raise CheckError(f"cannot read the password file: {e}")
-    if "GRAFANA_PASSWORD" in os.environ:
+        except ValueError:
+            raise CheckError("the password file is not text")
+        if not password:
+            raise CheckError("the password file is empty")
+        return password
+    if os.environ.get("GRAFANA_PASSWORD"):
         return os.environ["GRAFANA_PASSWORD"]
     raise CheckError("no password: give --password-file or set GRAFANA_PASSWORD")
 
@@ -915,18 +999,26 @@ def last_minutes(n: int) -> TimeRange:
     return TimeRange(now_ms - n * 60000, now_ms)
 
 
+def run_check(a: argparse.Namespace) -> Dict[str, Any]:
+    request = connect(a.grafana, a.user, read_password(a.password_file))
+    wait_for_grafana(a.grafana, a.wait)
+    found = find_dashboards(request, a.folder)
+    sources = request("/api/datasources")
+    t = last_minutes(a.range_minutes)
+    dashboards = [check_dashboard(request, sources, d, dict(a.overrides), t) for d in found]
+    return build_report(a.folder, dashboards)
+
+
 def main(argv: List[str]) -> int:
     a = parse_arguments(argv)
     try:
-        request = connect(a.grafana, a.user, read_password(a.password_file))
-        found = find_dashboards(request, a.folder)
-        sources = request("/api/datasources")
+        report = run_check(a)
     except CheckError as e:
         print(f"check_dashboards: {e}", file=sys.stderr)
         return 2
-    t = last_minutes(a.range_minutes)
-    dashboards = [check_dashboard(request, sources, d, dict(a.overrides), t) for d in found]
-    report = build_report(a.folder, dashboards)
+    except UNEXPECTED_RESPONSE as e:
+        print(f"check_dashboards: unexpected response: {type(e).__name__}: {clip(e)}", file=sys.stderr)
+        return 2
     print(json.dumps(report, indent=2) if a.json else format_report(report))
     return 0 if report["ok"] else 1
 
