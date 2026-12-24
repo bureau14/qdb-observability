@@ -13,4 +13,5 @@ Before=umount.target
 What=/dev/disk/by-label/qdb-obs-data
 Where=/var/lib/observability
 Type=xfs
-Options=noatime
+# Not noexec: Grafana runs backend plugins from its directory.
+Options=noatime,nodev,nosuid
