@@ -216,6 +216,7 @@ resource "aws_vpc_security_group_egress_rule" "https" {
 resource "aws_secretsmanager_secret" "grafana_admin" {
   name_prefix = "${var.name}-grafana-admin-"
   description = "Grafana admin password of the QuasarDB monitoring server"
+  kms_key_id  = var.kms_key_arn == "" ? null : var.kms_key_arn
 
   # Delete at once instead of after the default 30 days, so that a destroy
   # leaves nothing behind. The password is worthless without the server, and
@@ -286,6 +287,25 @@ data "aws_iam_policy_document" "server" {
     resources = [aws_secretsmanager_secret.grafana_admin.arn]
   }
 
+  # Secrets Manager uses the key in the name of the caller. The key encrypts
+  # the volumes too, but that is no work of the server role. The context limits
+  # the role to this one secret.
+  dynamic "statement" {
+    for_each = var.kms_key_arn == "" ? [] : [var.kms_key_arn]
+
+    content {
+      sid       = "UseKeyOfGrafanaAdminSecret"
+      actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
+      resources = [statement.value]
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:EncryptionContext:SecretARN"
+        values   = [aws_secretsmanager_secret.grafana_admin.arn]
+      }
+    }
+  }
+
   dynamic "statement" {
     for_each = var.alert_sns_topic_arn == "" ? [] : [var.alert_sns_topic_arn]
 
@@ -298,9 +318,10 @@ data "aws_iam_policy_document" "server" {
 }
 
 resource "aws_iam_role" "server" {
-  name_prefix        = local.iam_name_prefix
-  description        = "Role of the QuasarDB monitoring server"
-  assume_role_policy = data.aws_iam_policy_document.assume_role.json
+  name_prefix          = local.iam_name_prefix
+  description          = "Role of the QuasarDB monitoring server"
+  assume_role_policy   = data.aws_iam_policy_document.assume_role.json
+  permissions_boundary = var.permissions_boundary_arn == "" ? null : var.permissions_boundary_arn
 
   tags = merge(var.tags, { Name = "${var.name}-server" })
 }
@@ -326,16 +347,19 @@ resource "aws_ebs_volume" "data" {
   availability_zone = data.aws_subnet.server.availability_zone
   type              = "gp3"
   size              = var.data_volume_size_gb
+  iops              = var.data_volume_iops
+  throughput        = var.data_volume_throughput_mibps
   encrypted         = true
+  kms_key_id        = var.kms_key_arn == "" ? null : var.kms_key_arn
 
   tags = merge(var.tags, { Name = "${var.name}-data" })
 
-  # A new zone would replace the volume and delete all metrics and logs. The
-  # zone also counts as new when a depends_on on the module call defers the
-  # subnet lookup, although nothing moved. A real move to another zone is
-  # refused by the network interface below.
+  # A new zone or key would replace the volume and delete all metrics and logs.
+  # The zone also counts as new when a depends_on on the module call defers the
+  # subnet lookup, although nothing moved. A real move to another zone or key
+  # is refused by the network interface below.
   lifecycle {
-    ignore_changes = [availability_zone]
+    ignore_changes = [availability_zone, kms_key_id]
   }
 }
 
@@ -354,8 +378,8 @@ resource "aws_network_interface" "server" {
 
   tags = merge(var.tags, { Name = "${var.name}-server" })
 
-  # A subnet that cannot work is refused at plan time, before the interface
-  # and the instance that uses it are replaced.
+  # What cannot work is refused at plan time, before the interface and the
+  # instance that uses it are replaced.
   lifecycle {
     precondition {
       condition     = data.aws_subnet.server.vpc_id == var.vpc_id
@@ -377,6 +401,11 @@ resource "aws_network_interface" "server" {
     precondition {
       condition     = aws_ebs_volume.data.availability_zone == data.aws_subnet.server.availability_zone
       error_message = "The data volume is in another availability zone than the subnet ${var.subnet_id}. A volume cannot move, see \"Move to another zone\" in the README."
+    }
+
+    precondition {
+      condition     = var.kms_key_arn == "" ? true : aws_ebs_volume.data.kms_key_id == var.kms_key_arn
+      error_message = "The data volume is encrypted with another key than ${var.kms_key_arn}. A volume cannot change its key."
     }
   }
 }
@@ -418,6 +447,7 @@ resource "aws_instance" "server" {
     volume_type           = "gp3"
     volume_size           = var.root_volume_size_gb
     encrypted             = true
+    kms_key_id            = var.kms_key_arn == "" ? null : var.kms_key_arn
     delete_on_termination = true
 
     # The name of the instance: CloudFormation can only copy the tags of the

@@ -122,6 +122,33 @@ variable "data_volume_size_gb" {
   }
 }
 
+# The defaults of the next two are what every gp3 volume has without extra
+# cost.
+
+variable "data_volume_iops" {
+  description = "Provisioned IOPS of the data volume, from 3000 to 80000. AWS allows at most 500 per GiB of its size."
+  type        = number
+  default     = 3000
+  nullable    = false
+
+  validation {
+    condition     = var.data_volume_iops >= 3000 && var.data_volume_iops <= 80000 && floor(var.data_volume_iops) == var.data_volume_iops
+    error_message = "The data volume IOPS must be a whole number from 3000 to 80000, the limits of gp3."
+  }
+}
+
+variable "data_volume_throughput_mibps" {
+  description = "Provisioned throughput of the data volume in MiB/s, from 125 to 2000. AWS allows at most 0.25 per provisioned IOPS. Some releases of the AWS provider refuse more than 1000."
+  type        = number
+  default     = 125
+  nullable    = false
+
+  validation {
+    condition     = var.data_volume_throughput_mibps >= 125 && var.data_volume_throughput_mibps <= 2000 && floor(var.data_volume_throughput_mibps) == var.data_volume_throughput_mibps
+    error_message = "The data volume throughput must be a whole number from 125 to 2000, the limits of gp3."
+  }
+}
+
 variable "metrics_retention_days" {
   description = "Number of days the server keeps metrics, from 1 to 3650."
   type        = number
@@ -208,6 +235,34 @@ variable "ingest_ingress_prefix_list_id" {
   validation {
     condition     = can(regex("^(pl-[0-9a-f]+)?$", var.ingest_ingress_prefix_list_id))
     error_message = "The ingest ingress prefix list ID must be empty or look like pl- followed by hexadecimal digits."
+  }
+}
+
+## Encryption and permissions
+
+variable "kms_key_arn" {
+  description = "ARN of a customer managed KMS key that encrypts the data volume, the root volume and the secret. Leave empty for the default keys of the account. Decide before the first apply: the data volume cannot change its key. The key policy must allow the server role and whoever deploys to use the key."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  # An alias is refused, because AWS reports the key behind it and every plan
+  # would then show a difference.
+  validation {
+    condition     = can(regex("^(arn:[a-z0-9-]+:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+)?$", var.kms_key_arn))
+    error_message = "The KMS key must be empty or a key ARN, not an alias, such as arn:aws:kms:us-east-1:111122223333:key/example."
+  }
+}
+
+variable "permissions_boundary_arn" {
+  description = "ARN of an IAM policy to set as the permissions boundary of the server role. Leave empty for none. The boundary must allow what the role needs."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^(arn:[a-z0-9-]+:iam::([0-9]{12}|aws):policy/[A-Za-z0-9+=,.@_/-]+)?$", var.permissions_boundary_arn))
+    error_message = "The permissions boundary must be empty or an IAM policy ARN such as arn:aws:iam::111122223333:policy/example."
   }
 }
 
