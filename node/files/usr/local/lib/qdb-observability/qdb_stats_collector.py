@@ -10,8 +10,8 @@ serves them in the Prometheus text format.
 It uses the Python standard library only, so the footprint on a database
 node is this file plus the C API shared library.
 
-A node that cannot be reached is reported as "qdb_up 0", never as an empty
-response.
+A node that cannot be reached, that answers too slowly or that lists no
+statistics is reported as "qdb_up 0", never as an empty response.
 """
 
 import argparse
@@ -26,6 +26,8 @@ import struct
 import sys
 import threading
 import time
+import uuid
+from concurrent import futures
 from ctypes import POINTER, byref, c_char_p, c_int, c_int64, c_size_t, c_uint32, c_void_p
 
 STATISTICS_PREFIX = "$qdb.statistics."
@@ -111,11 +113,19 @@ class Session:
     def __init__(self, handle, direct):
         self.handle = handle
         self.direct = direct
+        # The time.monotonic() after which no further call may start.
+        self.deadline = float("inf")
+
+
+def check_deadline(s):
+    """The C API limits the time of one call. A scrape makes hundreds."""
+    if time.monotonic() > s.deadline:
+        raise QdbError("the node answers too slowly to finish the scrape in time")
 
 
 def node_address(uri):
     """'qdb://10.0.0.1:2836' -> '10.0.0.1:2836', the form the direct API takes."""
-    return uri.split("://", 1)[-1].split(",")[0]
+    return uri.split("://", 1)[-1]
 
 
 def open_session(api, conf):
@@ -157,6 +167,7 @@ def close_session(api, s):
 def prefix_get(api, s, prefix):
     res = POINTER(c_char_p)()
     n = c_size_t(0)
+    check_deadline(s)
     code = api.qdb_direct_prefix_get(s.direct, prefix.encode(), MAX_STATISTICS, byref(res), byref(n))
     if code == E_ALIAS_NOT_FOUND:
         return []
@@ -170,6 +181,7 @@ def prefix_get(api, s, prefix):
 def int_get(api, s, alias):
     """Returns (code, value). The caller decides what a non-zero code means."""
     v = c_int64(0)
+    check_deadline(s)
     code = api.qdb_direct_int_get(s.direct, alias.encode(), byref(v))
     return code, v.value
 
@@ -177,6 +189,7 @@ def int_get(api, s, alias):
 def blob_get(api, s, alias):
     buf = c_void_p()
     n = c_size_t(0)
+    check_deadline(s)
     code = api.qdb_direct_blob_get(s.direct, alias.encode(), byref(buf), byref(n))
     if code != E_OK:
         return code, ""
@@ -208,37 +221,52 @@ def meta_get(api, s, alias):
     return v
 
 
-def read_meta(api, s, key, cache):
-    """Returns (type, unit) of a statistic.
+def cached_meta(api, s, alias, listed, cache):
+    """The text of a ".type" or ".unit" entry, read from the node once.
 
-    A statistic without a declared type counts as a gauge and is asked again
-    later, because a node that starts can list a value before its type.
+    A node that starts can list a value before its type. Only an entry that
+    is listed is asked for, so waiting for it costs no failed request, and
+    only an answer is kept, so it is seen at the first scrape that lists it.
     """
-    t, u, asked = cache.get(key, ("", "", None))
-    if asked is None or (not t and time.monotonic() - asked > META_RECHECK_S):
-        t, u = meta_get(api, s, key + ".type"), meta_get(api, s, key + ".unit")
-        cache[key] = (t, u, time.monotonic())
-    return t or "gauge", u or "none"
+    if alias in listed and alias not in cache:
+        v = meta_get(api, s, alias)
+        if v:
+            cache[alias] = v
+    return cache.get(alias, "")
 
 
-def read_statistic(api, s, key, cache):
+def read_statistic(api, s, key, listed, cache):
     """Returns (key, type, unit, value), or None for an entry to leave out.
 
     The declared type decides which call reads the value. Guessing with an
     integer read first would add one failed request per label to the node's
-    own requests.failures_count.
+    own requests.failures_count. Without a declared type it counts as a gauge.
     """
-    t, u = read_meta(api, s, key, cache)
+    t = cached_meta(api, s, key + ".type", listed, cache) or "gauge"
+    u = cached_meta(api, s, key + ".unit", listed, cache) or "none"
     code, v = blob_get(api, s, key) if t == "label" else int_get(api, s, key)
     if code in (E_ALIAS_NOT_FOUND, E_INCOMPATIBLE_TYPE):
+        # The type may have changed since it was read.
+        cache.pop(key + ".type", None)
         return None
     check(api, code, "read " + key)
     return key, t, u, v
 
 
+def forget_unlisted(cache, listed):
+    for alias in cache.keys() - listed:
+        del cache[alias]
+
+
 def read_statistics(api, s, cache):
-    keys = split_keys(prefix_get(api, s, STATISTICS_PREFIX))
-    return [x for x in (read_statistic(api, s, k, cache) for k in keys) if x is not None]
+    """Returns (statistics, names of unreadable entries, whether the list was cut off)."""
+    aliases = prefix_get(api, s, STATISTICS_PREFIX)
+    listed = set(aliases)
+    forget_unlisted(cache, listed)
+    keys = split_keys(aliases)
+    stats = [read_statistic(api, s, k, listed, cache) for k in keys]
+    unreadable = [k for k, x in zip(keys, stats) if x is None]
+    return [x for x in stats if x is not None], unreadable, len(aliases) >= MAX_STATISTICS
 
 
 def probe_writable(api, s):
@@ -279,20 +307,45 @@ def metric_name(segments):
 
 
 def parse_key(key):
-    """'$qdb.statistics.requests.total_count.uid_3' -> ('qdb_requests_total_count', {'uid': '3'})"""
+    """'$qdb.statistics.requests.total_count.uid_3' -> (['requests', 'total_count'], {'uid': '3'})"""
     segs = key[len(STATISTICS_PREFIX):].split(".")
     labels = dict(l for l in map(segment_label, segs) if l)
-    return metric_name([x for x in segs if not segment_label(x)]), labels
+    return [x for x in segs if not segment_label(x)], labels
 
 
 def to_sample(stat):
     """Returns (metric, prom_type, help, labels, value)."""
     key, t, u, v = stat
-    name, labels = parse_key(key)
-    doc = "QuasarDB statistic %s (unit: %s)" % (key[len(STATISTICS_PREFIX):], u)
+    segs, labels = parse_key(key)
+    name = metric_name(segs)
+    doc = "QuasarDB statistic %s (unit: %s)" % (".".join(segs), u)
     if t == "label":
         return name + "_info", "gauge", doc, dict(labels, value=str(v)), 1
     return name, ("counter" if t == "accumulator" else "gauge"), doc, labels, v
+
+
+def is_own_name(name):
+    return name in ("qdb_up", "qdb_node_writable") or name.startswith("qdb_collector_")
+
+
+def split_collisions(samples):
+    """Returns (samples to serve, names of the samples to leave out).
+
+    Different statistic names can map to one series, such as "a.b" and "a_b".
+    Prometheus refuses a duplicate, so the first one is kept. A statistic also
+    cannot take the name of a metric of the collector itself.
+    """
+    seen = set()
+    kept, collided = [], []
+    for x in samples:
+        name, labels = x[0], x[3]
+        series = name, tuple(sorted(labels.items()))
+        if series in seen or is_own_name(name):
+            collided.append(name)
+        else:
+            seen.add(series)
+            kept.append(x)
+    return kept, collided
 
 
 # --- Prometheus text format ------------------------------------------------------
@@ -302,21 +355,32 @@ def escape_label(v):
     return v.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
 
 
+def escape_help(v):
+    return v.replace("\\", "\\\\").replace("\n", "\\n")
+
+
 def format_labels(labels):
     if not labels:
         return ""
     return "{" + ",".join('%s="%s"' % (k, escape_label(v)) for k, v in sorted(labels.items())) + "}"
 
 
+def common_type(types):
+    """A metric has one type. When its samples disagree, none is claimed."""
+    return types.pop() if len(types) == 1 else "untyped"
+
+
 def render(samples):
     by_metric = {}
     for name, t, doc, labels, v in samples:
-        by_metric.setdefault(name, (t, doc, []))[2].append((labels, v))
+        types, _, rows = by_metric.setdefault(name, (set(), doc, []))
+        types.add(t)
+        rows.append((labels, v))
     out = []
     for name in sorted(by_metric):
-        t, doc, rows = by_metric[name]
-        out.append("# HELP %s %s" % (name, doc))
-        out.append("# TYPE %s %s" % (name, t))
+        types, doc, rows = by_metric[name]
+        out.append("# HELP %s %s" % (name, escape_help(doc)))
+        out.append("# TYPE %s %s" % (name, common_type(types)))
         out.extend("%s%s %s" % (name, format_labels(l), v) for l, v in rows)
     return "\n".join(out) + "\n"
 
@@ -329,14 +393,52 @@ def own(name, doc, v):
     return name, "gauge", doc, {}, v
 
 
+def reading_samples(stats, unreadable, truncated, writable):
+    """The samples of a successful reading, and the names that were left out."""
+    samples, collided = split_collisions([to_sample(x) for x in stats])
+    left_out = unreadable + collided
+    about = [
+        own("qdb_collector_statistics", "Number of statistics read in this scrape", len(samples)),
+        own("qdb_collector_skipped_statistics", "Number of listed statistics left out of this scrape", len(left_out)),
+        own("qdb_collector_statistics_truncated", "1 if the node lists more entries than the collector reads", int(truncated)),
+    ]
+    if writable is not None:
+        about.append(own("qdb_node_writable", "1 if a write probe on the node succeeded", int(writable)))
+    return samples + about, left_out
+
+
+def in_background(fn):
+    """Runs fn in a thread that cannot keep the process alive."""
+    f = futures.Future()
+
+    def run():
+        try:
+            f.set_result(fn())
+        except Exception as e:  # noqa: BLE001 - handed to whoever waits for the result
+            f.set_exception(e)
+
+    threading.Thread(target=run, daemon=True).start()
+    return f
+
+
 class Collector:
-    """Keeps one session open between scrapes and reopens it after a failure."""
+    """Keeps one session open between scrapes and reopens it after a failure.
+
+    The node is read in a background thread, and only by one at a time. A
+    scrape waits for it no longer than the scrape deadline, so a call that
+    hangs in the C API still gives "qdb_up 0" in time, and more scrapes do
+    not pile up more work behind it.
+    """
 
     def __init__(self, api, conf):
         self.api = api
         self.conf = conf
+        # Used by the reading thread only.
         self.session = None
         self.meta = {}
+        self.left_out = []
+        # Shared by the scrapes, under the lock.
+        self.reading = None
         self.failures = 0
         self.lock = threading.Lock()
 
@@ -358,39 +460,74 @@ class Collector:
             close_session(self.api, self.session)
             self.session = None
 
+    def deadline_s(self):
+        return self.conf.scrape_deadline_ms / 1000
+
+    def log_left_out(self, left_out):
+        """Once per change, not once per scrape."""
+        if left_out != self.left_out:
+            log("statistics left out: %d %s" % (len(left_out), " ".join(left_out[:10])))
+            self.left_out = left_out
+
+    def probe(self):
+        if not self.conf.write_probe:
+            return None
+        writable, reason = probe_writable(self.api, self.session)
+        if not writable:
+            log("write probe failed: " + reason)
+        return writable
+
     def read(self):
+        deadline = time.monotonic() + self.deadline_s()
         if self.session is None:
             self.session = open_session(self.api, self.conf)
-        stats = read_statistics(self.api, self.session, self.meta)
-        writable = probe_writable(self.api, self.session) if self.conf.write_probe else None
-        return stats, writable
+        self.session.deadline = deadline
+        stats, unreadable, truncated = read_statistics(self.api, self.session, self.meta)
+        if not stats:
+            raise QdbError("the node has no readable statistics (%d entries listed)" % len(unreadable))
+        samples, left_out = reading_samples(stats, unreadable, truncated, self.probe())
+        self.log_left_out(left_out)
+        return samples
+
+    def read_or_drop_session(self):
+        try:
+            return self.read()
+        except Exception:
+            self.drop_session()
+            raise
+
+    def current_reading(self):
+        """The reading that still runs, else a new one."""
+        with self.lock:
+            if self.reading is None or self.reading.done():
+                self.reading = in_background(self.read_or_drop_session)
+            return self.reading
+
+    def count(self, up):
+        with self.lock:
+            self.failures = 0 if up else self.failures + 1
 
     def scrape(self):
-        with self.lock:
-            t0 = time.monotonic()
-            samples = []
-            n = 0
-            try:
-                stats, writable = self.read()
-                samples = [to_sample(x) for x in stats]
-                n = len(samples)
-                up = 1
-                self.failures = 0
-                if writable is not None:
-                    samples.append(own("qdb_node_writable", "1 if a write probe on the node succeeded", int(writable[0])))
-                    if not writable[0]:
-                        log("write probe failed: " + writable[1])
-            except Exception as e:  # noqa: BLE001 - any failure means "down"
-                log("scrape failed: %s" % e)
-                self.drop_session()
-                up = 0
-                self.failures += 1
-            samples.append(own("qdb_up", "1 if the statistics of the node were read", up))
-            samples.append(own("qdb_collector_statistics", "Number of statistics read in this scrape", n if up else 0))
-            samples.append(
-                own("qdb_collector_scrape_duration_seconds", "Time spent reading from the node", round(time.monotonic() - t0, 6))
-            )
-            return render(samples)
+        t0 = time.monotonic()
+        try:
+            samples = self.current_reading().result(timeout=self.deadline_s())
+            up = 1
+        except futures.TimeoutError:
+            log("scrape failed: no result within %d ms" % self.conf.scrape_deadline_ms)
+            up = 0
+        except Exception as e:  # noqa: BLE001 - any failure means "down"
+            log("scrape failed: %s" % e)
+            up = 0
+        if not up:
+            samples = [own("qdb_collector_statistics", "Number of statistics read in this scrape", 0)]
+        self.count(up)
+        return render(
+            samples
+            + [
+                own("qdb_up", "1 if the statistics of the node were read", up),
+                own("qdb_collector_scrape_duration_seconds", "Time spent reading from the node", round(time.monotonic() - t0, 6)),
+            ]
+        )
 
 
 # --- HTTP ------------------------------------------------------------------------
@@ -398,19 +535,28 @@ class Collector:
 
 def make_handler(collector):
     class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):  # noqa: N802 - name fixed by http.server
-            if self.path.split("?")[0] != "/metrics":
-                self.send_error(404)
-                return
-            body = collector.scrape().encode()
+        # Seconds for one read or write on the connection.
+        timeout = 10
+
+        def send_metrics(self, body):
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-            if collector.gave_up():
-                # shutdown() waits for the serving thread, so it cannot run here.
-                threading.Thread(target=self.server.shutdown, daemon=True).start()
+
+        def do_GET(self):  # noqa: N802 - name fixed by http.server
+            if self.path.split("?")[0] != "/metrics":
+                self.send_error(404)
+                return
+            body = collector.scrape().encode()
+            try:
+                self.send_metrics(body)
+            finally:
+                # Also when the client is gone and the response was not sent.
+                if collector.gave_up():
+                    # shutdown() waits for the serving thread, so it cannot run here.
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
 
         def log_message(self, *a):
             pass
@@ -512,7 +658,13 @@ def parse_args(argv):
     p.add_argument("--user-security-file", default=env("USER_SECURITY_FILE", ""), help="for a secured cluster")
     p.add_argument("--collector-address", default=env("COLLECTOR_ADDRESS", "127.0.0.1:9471"), help="address to serve /metrics on")
     p.add_argument("--api-library", default=env("API_LIBRARY", "libqdb_api.so"), help="path of the QuasarDB C API library")
-    p.add_argument("--timeout-ms", type=int, default=int(env("TIMEOUT_MS", "3000")))
+    p.add_argument("--timeout-ms", type=int, default=int(env("TIMEOUT_MS", "3000")), help="limit of one C API call")
+    p.add_argument(
+        "--scrape-deadline-ms",
+        type=int,
+        default=int(env("SCRAPE_DEADLINE_MS", "8000")),
+        help="limit of one scrape, below the scrape timeout of Alloy (10 s in qdbd.alloy)",
+    )
     p.add_argument(
         "--write-probe",
         action="store_true",
