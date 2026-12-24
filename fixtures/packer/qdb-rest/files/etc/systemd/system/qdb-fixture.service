@@ -3,7 +3,6 @@ Description=Configure the fixture REST instance at first boot
 After=cloud-config.service network-online.target
 Wants=network-online.target
 Before=qdb_rest.service
-ConditionPathExists=/etc/qdb-fixture/fixture.env
 
 [Service]
 Type=oneshot
