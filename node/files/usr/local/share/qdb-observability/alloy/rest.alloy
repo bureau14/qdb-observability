@@ -58,13 +58,15 @@ loki.process "rest" {
   }
 
   stage.timestamp {
-    source = "ts"
-    format = "RFC3339Nano"
+    source            = "ts"
+    format            = "RFC3339Nano"
+    action_on_failure = "skip"
   }
 
+  // A text that is no level becomes "unknown", as for qdbd.
   stage.template {
     source   = "level"
-    template = `{{ if .Value }}{{ $l := ToLower .Value }}{{ if eq $l "warn" }}warning{{ else }}{{ $l }}{{ end }}{{ else }}unknown{{ end }}`
+    template = `{{ if .Value }}{{ $l := ToLower .Value }}{{ if eq $l "warn" "warning" }}warning{{ else if eq $l "trace" "debug" "info" "error" "fatal" "panic" "critical" }}{{ $l }}{{ else }}unknown{{ end }}{{ else }}unknown{{ end }}`
   }
 
   stage.labels {
@@ -76,5 +78,13 @@ loki.process "rest" {
   // The journal source adds the name of its component as a job.
   stage.label_drop {
     values = ["job"]
+  }
+
+  // Loki refuses a longer entry (256 KB by default) as a whole.
+  stage.truncate {
+    rule {
+      limit  = "250KiB"
+      suffix = " [truncated]"
+    }
   }
 }

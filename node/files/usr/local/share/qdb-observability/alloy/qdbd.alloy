@@ -57,21 +57,33 @@ loki.process "qdbd" {
     }
   }
 
+  // Without "skip" an entry that has no time of its own gets the time of the
+  // entry before it, which can be long ago.
   stage.timestamp {
-    source = "ts"
-    format = "RFC3339Nano"
+    source            = "ts"
+    format            = "RFC3339Nano"
+    action_on_failure = "skip"
   }
 
   // qdbd levels: detailed, debug, info, warning, error, panic. Grafana does
-  // not know the first and the last.
+  // not know the first and the last. Any other text becomes "unknown", because
+  // each value of a label is a stream of its own in Loki.
   stage.template {
     source   = "level"
-    template = `{{ if eq .Value "panic" }}critical{{ else if eq .Value "detailed" }}trace{{ else if .Value }}{{ .Value }}{{ else }}unknown{{ end }}`
+    template = `{{ if eq .Value "panic" }}critical{{ else if eq .Value "detailed" }}trace{{ else if eq .Value "debug" "info" "warning" "error" }}{{ .Value }}{{ else }}unknown{{ end }}`
   }
 
   stage.labels {
     values = {
       level = "",
+    }
+  }
+
+  // Loki refuses a longer entry (256 KB by default) as a whole.
+  stage.truncate {
+    rule {
+      limit  = "250KiB"
+      suffix = " [truncated]"
     }
   }
 }
@@ -109,9 +121,10 @@ loki.process "rocksdb" {
 
   // RocksDB writes local time without a zone.
   stage.timestamp {
-    source   = "ts"
-    format   = "2006/01/02-15:04:05.000000"
-    location = "Local"
+    source            = "ts"
+    format            = "2006/01/02-15:04:05.000000"
+    location          = "Local"
+    action_on_failure = "skip"
   }
 
   stage.template {
@@ -122,6 +135,14 @@ loki.process "rocksdb" {
   stage.labels {
     values = {
       level = "",
+    }
+  }
+
+  // 2000 long lines can be more than Loki takes in one entry.
+  stage.truncate {
+    rule {
+      limit  = "250KiB"
+      suffix = " [truncated]"
     }
   }
 }
