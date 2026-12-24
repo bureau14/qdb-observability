@@ -17,10 +17,21 @@ variable "name" {
 }
 
 variable "tags" {
-  description = "Tags to put on every taggable resource, in addition to the Name tag."
+  description = "Tags to put on every taggable resource. The module sets the Name tag itself and ignores one given here. Tags are readable by everyone who can describe the resources, so never put a secret in one."
   type        = map(string)
   default     = {}
   nullable    = false
+
+  # AWS allows 50 tags on a resource, and Name is one of them.
+  validation {
+    condition     = length(var.tags) <= 49
+    error_message = "At most 49 tags are possible: AWS allows 50 on a resource, and the module adds Name."
+  }
+
+  validation {
+    condition     = alltrue([for k, v in var.tags : length(k) >= 1 && length(k) <= 128 && length(v) <= 256 && !startswith(lower(k), "aws:")])
+    error_message = "A tag key must have 1 to 128 characters and not start with aws:, and a tag value at most 256 characters."
+  }
 }
 
 ## Instance
@@ -112,26 +123,26 @@ variable "data_volume_size_gb" {
 }
 
 variable "metrics_retention_days" {
-  description = "Number of days the server keeps metrics."
+  description = "Number of days the server keeps metrics, from 1 to 3650."
   type        = number
   default     = 30
   nullable    = false
 
   validation {
-    condition     = var.metrics_retention_days >= 1 && floor(var.metrics_retention_days) == var.metrics_retention_days
-    error_message = "The metrics retention must be a whole number of days, at least 1."
+    condition     = var.metrics_retention_days >= 1 && var.metrics_retention_days <= 3650 && floor(var.metrics_retention_days) == var.metrics_retention_days
+    error_message = "The metrics retention must be a whole number of days from 1 to 3650."
   }
 }
 
 variable "logs_retention_days" {
-  description = "Number of days the server keeps logs."
+  description = "Number of days the server keeps logs, from 1 to 3650."
   type        = number
   default     = 30
   nullable    = false
 
   validation {
-    condition     = var.logs_retention_days >= 1 && floor(var.logs_retention_days) == var.logs_retention_days
-    error_message = "The logs retention must be a whole number of days, at least 1."
+    condition     = var.logs_retention_days >= 1 && var.logs_retention_days <= 3650 && floor(var.logs_retention_days) == var.logs_retention_days
+    error_message = "The logs retention must be a whole number of days from 1 to 3650."
   }
 }
 
@@ -203,13 +214,15 @@ variable "ingest_ingress_prefix_list_id" {
 ## Alerts
 
 variable "alert_sns_topic_arn" {
-  description = "ARN of the SNS topic that receives alerts. Leave empty to publish no alerts. If the topic is encrypted with a customer managed KMS key, the key policy must allow the server role to use the key."
+  description = "ARN of the standard SNS topic that receives alerts. A FIFO topic is refused: it drops a recovery that follows its alert within five minutes. Leave empty to publish no alerts. If the topic is encrypted with a customer managed KMS key, the key policy must allow the server role to use the key."
   type        = string
   default     = ""
   nullable    = false
 
+  # SNS allows a dot in a topic name only in the .fifo suffix, so the pattern
+  # without a dot refuses FIFO topics.
   validation {
-    condition     = can(regex("^(arn:[a-z0-9-]+:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_.-]+)?$", var.alert_sns_topic_arn))
-    error_message = "The alert topic must be empty or an SNS topic ARN such as arn:aws:sns:us-east-1:111122223333:example."
+    condition     = can(regex("^(arn:[a-z0-9-]+:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256})?$", var.alert_sns_topic_arn))
+    error_message = "The alert topic must be empty or the ARN of a standard SNS topic, not a FIFO topic, such as arn:aws:sns:us-east-1:111122223333:example."
   }
 }

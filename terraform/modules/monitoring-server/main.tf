@@ -14,6 +14,14 @@ locals {
     loki       = 3100
   }
 
+  # Security group rules have no Name of their own, so the caller's must not
+  # end up on them alone.
+  rule_tags = { for k, v in var.tags : k => v if k != "Name" }
+
+  # EC2 reserves group names that start with "sg-", and a valid name such as
+  # "sg-example" would give one.
+  group_name_prefix = startswith("${var.name}-", "sg-") ? "qdb-${var.name}" : var.name
+
   # IAM allows 38 characters for a role name prefix. AWS appends a unique
   # suffix, so a shortened name cannot collide.
   iam_name_prefix = "${substr(var.name, 0, 30)}-server-"
@@ -38,7 +46,7 @@ locals {
 ## Security groups
 
 resource "aws_security_group" "server" {
-  name_prefix = "${var.name}-server-"
+  name_prefix = "${local.group_name_prefix}-server-"
   description = "QuasarDB monitoring server"
   vpc_id      = var.vpc_id
 
@@ -60,7 +68,7 @@ resource "aws_security_group" "server" {
 # Terraform remove any rule that is added by hand. The server group must not
 # have them: they would remove its separate rules.
 resource "aws_security_group" "ingest_clients" {
-  name_prefix = "${var.name}-ingest-clients-"
+  name_prefix = "${local.group_name_prefix}-ingest-clients-"
   description = "Clients that may push metrics and logs to the QuasarDB monitoring server"
   vpc_id      = var.vpc_id
   ingress     = []
@@ -83,7 +91,7 @@ resource "aws_vpc_security_group_ingress_rule" "ui_cidr" {
   to_port           = 3000
   cidr_ipv4         = var.ui_ingress_cidr
 
-  tags = var.tags
+  tags = local.rule_tags
 }
 
 resource "aws_vpc_security_group_ingress_rule" "ui_prefix_list" {
@@ -96,7 +104,7 @@ resource "aws_vpc_security_group_ingress_rule" "ui_prefix_list" {
   to_port           = 3000
   prefix_list_id    = var.ui_ingress_prefix_list_id
 
-  tags = var.tags
+  tags = local.rule_tags
 }
 
 resource "aws_vpc_security_group_ingress_rule" "ui_security_group" {
@@ -109,7 +117,7 @@ resource "aws_vpc_security_group_ingress_rule" "ui_security_group" {
   to_port                      = 3000
   referenced_security_group_id = var.ui_ingress_security_group_id
 
-  tags = var.tags
+  tags = local.rule_tags
 }
 
 ## Security group rules: ingestion
@@ -124,7 +132,7 @@ resource "aws_vpc_security_group_ingress_rule" "ingest_clients" {
   to_port                      = each.value
   referenced_security_group_id = aws_security_group.ingest_clients.id
 
-  tags = var.tags
+  tags = local.rule_tags
 }
 
 resource "aws_vpc_security_group_ingress_rule" "ingest_cidr" {
@@ -137,7 +145,7 @@ resource "aws_vpc_security_group_ingress_rule" "ingest_cidr" {
   to_port           = each.value
   cidr_ipv4         = var.ingest_ingress_cidr
 
-  tags = var.tags
+  tags = local.rule_tags
 }
 
 resource "aws_vpc_security_group_ingress_rule" "ingest_prefix_list" {
@@ -150,7 +158,7 @@ resource "aws_vpc_security_group_ingress_rule" "ingest_prefix_list" {
   to_port           = each.value
   prefix_list_id    = var.ingest_ingress_prefix_list_id
 
-  tags = var.tags
+  tags = local.rule_tags
 }
 
 ## Security group rules: egress
@@ -166,7 +174,7 @@ resource "aws_vpc_security_group_egress_rule" "https" {
   to_port           = 443
   cidr_ipv4         = "0.0.0.0/0"
 
-  tags = var.tags
+  tags = local.rule_tags
 }
 
 ## Grafana admin secret
