@@ -1,0 +1,61 @@
+# Loki as a single process that stores on the data volume.
+# ${QDB_OBS_LOGS_RETENTION} comes from the environment that server-configure
+# writes; loki.service runs with -config.expand-env=true.
+
+auth_enabled: false
+
+server:
+  http_listen_address: 0.0.0.0
+  http_listen_port: 3100
+  # Only this process talks gRPC to itself.
+  grpc_listen_address: 127.0.0.1
+  grpc_listen_port: 9096
+  log_level: warn
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /var/lib/observability/loki
+  storage:
+    filesystem:
+      chunks_directory: /var/lib/observability/loki/chunks
+      rules_directory: /var/lib/observability/loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+compactor:
+  working_directory: /var/lib/observability/loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+limits_config:
+  retention_period: ${QDB_OBS_LOGS_RETENTION}
+  # A node that starts shipping an existing log file sends its old lines too.
+  reject_old_samples: true
+  reject_old_samples_max_age: 168h
+  volume_enabled: true
+  allow_structured_metadata: true
+  # The streams are told apart by cluster, host and source. Loki would
+  # otherwise add a service_name label of its own to every stream.
+  discover_service_name: []
+
+query_range:
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 100
+
+analytics:
+  reporting_enabled: false

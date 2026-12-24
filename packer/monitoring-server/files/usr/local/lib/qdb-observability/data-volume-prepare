@@ -1,0 +1,90 @@
+#!/bin/sh
+# Makes sure a filesystem labelled qdb-obs-data exists, so that
+# var-lib-observability.mount can mount it by label.
+#
+# The volume is formatted only when no filesystem carries the label AND the
+# volume attached as /dev/sdf is blank. The attachment name is used for that
+# one decision and nowhere else: kernel device names are not stable, and
+# everything after this script refers to the label.
+#
+# The deployment attaches the volume after the instance has started, so on a
+# first boot this script waits for it.
+
+set -eu
+
+LABEL=qdb-obs-data
+ATTACHMENT=sdf
+WAIT_SECONDS=600
+
+die() {
+  echo "data-volume-prepare: $*" >&2
+  exit 1
+}
+
+labelled() {
+  blkid -L "$LABEL" >/dev/null 2>&1
+}
+
+# attachment_of DEVICE
+# The name an EBS volume was attached under, such as sdf. A Nitro instance
+# shows every volume as an NVMe device and keeps the attachment name in the
+# vendor area of the controller data (32 bytes at offset 3072).
+attachment_of() {
+  nvme id-ctrl --raw-binary "$1" 2>/dev/null |
+    dd bs=1 skip=3072 count=32 2>/dev/null |
+    tr -d ' \000' |
+    sed 's|^/dev/||'
+}
+
+# The block device attached as $ATTACHMENT, or nothing.
+attached_volume() {
+  for d in /dev/nvme*n1; do
+    [ -b "$d" ] || continue
+    if [ "$(attachment_of "$d")" = "$ATTACHMENT" ]; then
+      echo "$d"
+      return
+    fi
+  done
+  # An instance type that is not Nitro shows the volume under a Xen name.
+  if [ -b "/dev/xvd${ATTACHMENT#sd}" ]; then echo "/dev/xvd${ATTACHMENT#sd}"; fi
+}
+
+# blank DEVICE
+# True when the device carries no filesystem, partition table or other
+# signature. blkid exits with 2 when it finds nothing.
+blank() {
+  rc=0
+  blkid -p "$1" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ]
+}
+
+wait_for_volume() {
+  waited=0
+  while [ "$waited" -lt "$WAIT_SECONDS" ]; do
+    if labelled; then return; fi
+    if [ -n "$(attached_volume)" ]; then return; fi
+    sleep 2
+    waited=$((waited + 2))
+  done
+  die "no filesystem labelled $LABEL and no volume attached as /dev/$ATTACHMENT after ${WAIT_SECONDS}s"
+}
+
+format_if_blank() {
+  d=$(attached_volume)
+  blank "$d" || die "$d is attached as /dev/$ATTACHMENT but is not blank and not labelled $LABEL; refusing to format it"
+  echo "data-volume-prepare: formatting $d as xfs with label $LABEL"
+  mkfs.xfs -q -L "$LABEL" "$d"
+}
+
+wait_for_label_link() {
+  udevadm trigger --settle --subsystem-match=block
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if [ -e "/dev/disk/by-label/$LABEL" ]; then return; fi
+    sleep 1
+  done
+  die "/dev/disk/by-label/$LABEL did not appear"
+}
+
+wait_for_volume
+labelled || format_if_blank
+wait_for_label_link
