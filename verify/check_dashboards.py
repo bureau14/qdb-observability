@@ -177,7 +177,19 @@ def find_dashboards(request: Request, folder: str) -> List[Dict[str, Any]]:
 # --- Durations and the time range --------------------------------------------
 
 UNIT_S = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
-NICE_INTERVALS_S = (1, 2, 5, 10, 15, 20, 30, 60, 120, 300, 600, 900, 1200, 1800, 3600)
+
+# roundInterval() of Grafana 13.4.1 in milliseconds: below the first number
+# the interval becomes the second.
+ROUNDED_INTERVALS_MS = (
+    (10, 1), (15, 10), (35, 20), (75, 50), (150, 100), (350, 200), (750, 500),
+    (1_500, 1_000), (3_500, 2_000), (7_500, 5_000), (12_500, 10_000), (17_500, 15_000),
+    (25_000, 20_000), (45_000, 30_000), (90_000, 60_000), (210_000, 120_000),
+    (450_000, 300_000), (750_000, 600_000), (1_050_000, 900_000), (1_500_000, 1_200_000),
+    (2_700_000, 1_800_000), (5_400_000, 3_600_000), (9_000_000, 7_200_000),
+    (16_200_000, 10_800_000), (32_400_000, 21_600_000), (86_400_000, 43_200_000),
+    (604_800_000, 86_400_000), (1_814_400_000, 604_800_000), (3_628_800_000, 2_592_000_000),
+)
+LONGEST_INTERVAL_MS = 31_536_000_000
 
 
 def parse_duration(text: str) -> float:
@@ -193,7 +205,8 @@ def format_duration(seconds: float) -> str:
 
 
 def round_interval(seconds: float) -> float:
-    return next((n for n in NICE_INTERVALS_S if seconds <= n), float(int(seconds) + 1))
+    ms = seconds * 1000
+    return next((n for below, n in ROUNDED_INTERVALS_MS if ms < below), LONGEST_INTERVAL_MS) / 1000
 
 
 class TimeRange(NamedTuple):
