@@ -32,9 +32,11 @@
         "label": "Cluster",
         "type": "query",
         "datasource": { "type": "prometheus", "uid": "prometheus" },
-        "definition": "label_values(qdb_up, cluster)",
+        "description": "Clusters with a node that reported in the selected time range or in the last 24 hours.",
+        "definition": "query_result(group by (cluster) (present_over_time(up{job=\"qdbd\"}[$__range]) or present_over_time(up{job=\"qdbd\"}[1d])))",
         "query": {
-          "query": "label_values(qdb_up, cluster)",
+          "qryType": 3,
+          "query": "query_result(group by (cluster) (present_over_time(up{job=\"qdbd\"}[$__range]) or present_over_time(up{job=\"qdbd\"}[1d])))",
           "refId": "cluster"
         },
         "refresh": 2,
@@ -42,7 +44,7 @@
         "multi": false,
         "includeAll": false,
         "hide": 0,
-        "regex": "",
+        "regex": "/cluster=\"([^\"]+)\"/",
         "options": [],
         "current": {}
       }
@@ -61,7 +63,7 @@
       "id": 2,
       "type": "stat",
       "title": "Nodes up / known",
-      "description": "Known: every node that reported in the last 24 hours, so a host that disappeared completely still counts.",
+      "description": "Known: every node whose agent reported in the last 24 hours, so a host that disappeared completely still counts, and so does a node whose collector never answered. Up means the same as in the alert QuasarDB node down.",
       "gridPos": { "x": 0, "y": 1, "w": 6, "h": 3 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "fieldConfig": {
@@ -90,7 +92,7 @@
           "instant": true,
           "range": false,
           "legendFormat": "up",
-          "expr": "sum(qdb_up{cluster=\"$cluster\"}) or vector(0)"
+          "expr": "sum(max by (cluster, instance) (last_over_time(qdb_up{cluster=\"$cluster\"}[1m])) or 0 * group by (cluster, instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\"}[1d])))"
         },
         {
           "refId": "B",
@@ -98,7 +100,7 @@
           "instant": true,
           "range": false,
           "legendFormat": "known",
-          "expr": "count(last_over_time(qdb_up{cluster=\"$cluster\"}[1d]))"
+          "expr": "count(max by (cluster, instance) (last_over_time(qdb_up{cluster=\"$cluster\"}[1m])) or 0 * group by (cluster, instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\"}[1d])))"
         }
       ]
     },
@@ -140,7 +142,7 @@
           "instant": true,
           "range": false,
           "legendFormat": "down",
-          "expr": "count(last_over_time(qdb_up{cluster=\"$cluster\"}[1d])) - (sum(qdb_up{cluster=\"$cluster\"}) or vector(0))"
+          "expr": "sum(1 - (max by (cluster, instance) (last_over_time(qdb_up{cluster=\"$cluster\"}[1m])) or 0 * group by (cluster, instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\"}[1d]))))"
         }
       ]
     },
@@ -148,6 +150,7 @@
       "id": 4,
       "type": "stat",
       "title": "Requests",
+      "description": "Requests per second now, all nodes that report. No data means that no node reports, not that there are no requests.",
       "gridPos": { "x": 12, "y": 1, "w": 6, "h": 3 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "fieldConfig": {
@@ -158,7 +161,7 @@
         "overrides": []
       },
       "options": {
-        "graphMode": "area",
+        "graphMode": "none",
         "colorMode": "value",
         "reduceOptions": {
           "calcs": ["lastNotNull"],
@@ -170,6 +173,8 @@
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
           "legendFormat": "requests",
           "expr": "sum(rate(qdb_requests_total_count{cluster=\"$cluster\"}[$__rate_interval]))"
         }
@@ -179,7 +184,7 @@
       "id": 5,
       "type": "stat",
       "title": "Failed requests",
-      "description": "Share of the requests of the last 5 minutes that failed.",
+      "description": "Share of the requests of the last 5 minutes that failed, 0 when there were none. No data means that no node reports.",
       "gridPos": { "x": 18, "y": 1, "w": 6, "h": 3 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "fieldConfig": {
@@ -215,7 +220,7 @@
           "instant": true,
           "range": false,
           "legendFormat": "failed",
-          "expr": "(sum(rate(qdb_requests_failures_count{cluster=\"$cluster\"}[5m])) / (sum(rate(qdb_requests_total_count{cluster=\"$cluster\"}[5m])) > 0)) or vector(0)"
+          "expr": "sum(rate((1 * qdb_requests_failures_count{cluster=\"$cluster\"} or 0 * qdb_requests_total_count{cluster=\"$cluster\"})[5m:15s])) / (sum(rate(qdb_requests_total_count{cluster=\"$cluster\"}[5m])) > 0) or 0 * sum(rate(qdb_requests_total_count{cluster=\"$cluster\"}[5m]))"
         }
       ]
     },
@@ -260,7 +265,7 @@
           "instant": true,
           "range": false,
           "legendFormat": "sessions",
-          "expr": "max(qdb_network_sessions_unavailable_count{cluster=\"$cluster\"} / (qdb_network_sessions_max_count{cluster=\"$cluster\"} > 0))"
+          "expr": "max(last_over_time(qdb_network_sessions_unavailable_count{cluster=\"$cluster\"}[1m]) / (last_over_time(qdb_network_sessions_max_count{cluster=\"$cluster\"}[1m]) > 0))"
         }
       ]
     },
@@ -268,7 +273,7 @@
       "id": 7,
       "type": "stat",
       "title": "Stored data",
-      "description": "Sum over all nodes, replicas included. Data that is still in the memtables is not in it.",
+      "description": "Sum over all nodes, replicas included. Data that is still in the memtables is not in it. While a known node does not report, the sum lacks its part and is marked as incomplete.",
       "gridPos": { "x": 6, "y": 4, "w": 6, "h": 3 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "fieldConfig": {
@@ -281,6 +286,7 @@
       "options": {
         "graphMode": "none",
         "colorMode": "value",
+        "textMode": "value_and_name",
         "reduceOptions": {
           "calcs": ["lastNotNull"],
           "fields": "",
@@ -293,8 +299,8 @@
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "instant": true,
           "range": false,
-          "legendFormat": "stored",
-          "expr": "sum(qdb_persistence_utilized_bytes{cluster=\"$cluster\"})"
+          "legendFormat": "{{nodes}}",
+          "expr": "label_replace(sum(last_over_time(qdb_persistence_utilized_bytes{cluster=\"$cluster\"}[1m])), \"nodes\", \"all nodes\", \"\", \"\") and on () (count(last_over_time(qdb_persistence_utilized_bytes{cluster=\"$cluster\"}[1m])) >= count(group by (instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\"}[1d])))) or label_replace(sum(last_over_time(qdb_persistence_utilized_bytes{cluster=\"$cluster\"}[1m])), \"nodes\", \"incomplete, a node is missing\", \"\", \"\") and on () (count(last_over_time(qdb_persistence_utilized_bytes{cluster=\"$cluster\"}[1m])) < count(group by (instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\"}[1d]))))"
         }
       ]
     },
@@ -302,7 +308,7 @@
       "id": 8,
       "type": "stat",
       "title": "Entries",
-      "description": "Sum over all nodes, replicas included.",
+      "description": "Sum over all nodes, replicas included. While a known node does not report, the sum lacks its part and is marked as incomplete.",
       "gridPos": { "x": 12, "y": 4, "w": 6, "h": 3 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "fieldConfig": {
@@ -315,6 +321,7 @@
       "options": {
         "graphMode": "none",
         "colorMode": "value",
+        "textMode": "value_and_name",
         "reduceOptions": {
           "calcs": ["lastNotNull"],
           "fields": "",
@@ -327,8 +334,8 @@
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "instant": true,
           "range": false,
-          "legendFormat": "entries",
-          "expr": "sum(qdb_persistence_entries_count{cluster=\"$cluster\"})"
+          "legendFormat": "{{nodes}}",
+          "expr": "label_replace(sum(last_over_time(qdb_persistence_entries_count{cluster=\"$cluster\"}[1m])), \"nodes\", \"all nodes\", \"\", \"\") and on () (count(last_over_time(qdb_persistence_entries_count{cluster=\"$cluster\"}[1m])) >= count(group by (instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\"}[1d])))) or label_replace(sum(last_over_time(qdb_persistence_entries_count{cluster=\"$cluster\"}[1m])), \"nodes\", \"incomplete, a node is missing\", \"\", \"\") and on () (count(last_over_time(qdb_persistence_entries_count{cluster=\"$cluster\"}[1m])) < count(group by (instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\"}[1d]))))"
         }
       ]
     },
@@ -443,7 +450,7 @@
           "instant": true,
           "range": false,
           "format": "table",
-          "expr": "max by (instance) (qdb_up{cluster=\"$cluster\"} or 0 * last_over_time(qdb_up{cluster=\"$cluster\"}[1d]))"
+          "expr": "max by (instance) (max by (cluster, instance) (last_over_time(qdb_up{cluster=\"$cluster\"}[1m])) or 0 * group by (cluster, instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\"}[1d])))"
         },
         {
           "refId": "B",
@@ -601,7 +608,7 @@
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "legendFormat": "{{instance}}",
-          "expr": "sum by (instance) (rate(qdb_requests_failures_count{cluster=\"$cluster\"}[$__rate_interval])) or 0 * sum by (instance) (rate(qdb_requests_total_count{cluster=\"$cluster\"}[$__rate_interval]))"
+          "expr": "sum by (instance) (rate((1 * qdb_requests_failures_count{cluster=\"$cluster\"} or 0 * qdb_requests_total_count{cluster=\"$cluster\"})[$__rate_interval:15s]))"
         }
       ]
     },
@@ -1157,7 +1164,7 @@
       "id": 58,
       "type": "timeseries",
       "title": "Persistence read and write rate",
-      "description": "Bytes that QuasarDB reads from and writes to RocksDB. QuasarDB declares these two running totals as gauges, so the slope comes from deriv(), not rate(). A restart of qdbd shows as 0.",
+      "description": "Bytes that QuasarDB reads from and writes to RocksDB. QuasarDB declares these two running totals as gauges, so the slope comes from deriv(), not rate(). A restart of qdbd shows as a gap.",
       "gridPos": { "x": 8, "y": 65, "w": 16, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "fieldConfig": {
@@ -1181,13 +1188,13 @@
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "legendFormat": "{{instance}} read",
-          "expr": "max by (instance) (clamp_min(deriv(qdb_persistence_read_bytes{cluster=\"$cluster\"}[$__rate_interval]), 0))"
+          "expr": "max by (instance) (clamp_min(deriv(qdb_persistence_read_bytes{cluster=\"$cluster\"}[$__rate_interval]), 0) unless on (cluster, instance) changes(qdb_startup_epoch{cluster=\"$cluster\"}[$__rate_interval]) > 0)"
         },
         {
           "refId": "B",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "legendFormat": "{{instance}} written",
-          "expr": "max by (instance) (clamp_min(deriv(qdb_persistence_written_bytes{cluster=\"$cluster\"}[$__rate_interval]), 0))"
+          "expr": "max by (instance) (clamp_min(deriv(qdb_persistence_written_bytes{cluster=\"$cluster\"}[$__rate_interval]), 0) unless on (cluster, instance) changes(qdb_startup_epoch{cluster=\"$cluster\"}[$__rate_interval]) > 0)"
         }
       ]
     },
@@ -1283,7 +1290,7 @@
       "fieldConfig": { "defaults": {}, "overrides": [] },
       "options": {
         "showTime": true,
-        "showLabels": false,
+        "showLabels": true,
         "showCommonLabels": false,
         "wrapLogMessage": true,
         "prettifyLogMessage": false,
