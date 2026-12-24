@@ -24,6 +24,12 @@ common:
     kvstore:
       store: inmemory
 
+ingester:
+  wal:
+    # How much memory the replay after a crash may use before it writes to
+    # disk. The default of 4 GB is all the memory of the default instance.
+    replay_memory_ceiling: 1GB
+
 schema_config:
   configs:
     - from: 2024-01-01

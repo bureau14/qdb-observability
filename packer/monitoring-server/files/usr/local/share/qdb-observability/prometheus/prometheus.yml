@@ -17,5 +17,9 @@ storage:
     # the other nodes are already ahead. Alloy buffers for about two hours. A
     # sample older than this window is refused and lost.
     out_of_order_time_window: 3h
+    # Whichever limit is reached first deletes the oldest metrics. The share is
+    # of the whole data volume and follows it when it is enlarged. The rest is
+    # for the logs, which Loki can only limit by age, and for Grafana.
     retention:
-      time: @METRICS_RETENTION@
+      time: "@METRICS_RETENTION@"
+      percentage: 50
