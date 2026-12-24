@@ -87,7 +87,7 @@ check_metadata_rule() {
 enable_services() {
   systemctl daemon-reload
   systemctl enable qdb-observability-metadata-access.service
-  systemctl enableqdb-observability-server.service prometheus.service loki.service grafana-server.service
+  systemctl enable qdb-observability-server.service prometheus.service loki.service grafana-server.service
 }
 
 install_packages
