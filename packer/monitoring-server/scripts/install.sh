@@ -21,7 +21,8 @@ SHARE=usr/local/share/qdb-observability
 
 install_packages() {
   # xfsprogs and nvme-cli: the data volume. awscli: the Grafana admin secret.
-  apt-get install -y -q --no-install-recommends xfsprogs nvme-cli awscli python3
+  # nftables: the rule for the instance metadata service.
+  apt-get install -y -q --no-install-recommends xfsprogs nvme-cli awscli python3 nftables
 }
 
 # Also adds the Grafana package repository, which install_grafana_and_loki
@@ -77,9 +78,16 @@ install_device_timeout() {
     "/etc/systemd/system/$unit.d/qdb-observability.conf"
 }
 
+# A rule that does not load would leave the metadata service open, which
+# nothing on a running server reports loudly. Better that the build fails.
+check_metadata_rule() {
+  nft --check --file "/$SHARE/nftables/instance-metadata.nft"
+}
+
 enable_services() {
   systemctl daemon-reload
-  systemctl enable qdb-observability-server.service prometheus.service loki.service grafana-server.service
+  systemctl enable qdb-observability-metadata-access.service
+  systemctl enableqdb-observability-server.service prometheus.service loki.service grafana-server.service
 }
 
 install_packages
@@ -88,4 +96,5 @@ install_grafana_and_loki
 install_prometheus
 install_files
 install_device_timeout
+check_metadata_rule
 enable_services
