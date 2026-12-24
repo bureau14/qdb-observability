@@ -44,10 +44,11 @@
         "label": "Cluster",
         "type": "query",
         "datasource": { "type": "prometheus", "uid": "prometheus" },
-        "description": "Clusters with QuasarDB nodes come first, then the others, such as the monitoring server itself.",
-        "definition": "query_result(sort_desc(count by (cluster) (qdb_up) or 0 * count by (cluster) (up{job=\"node\"})))",
+        "description": "Clusters that reported in the selected time range or in the last 24 hours. Those with QuasarDB nodes come first, then the others, such as the monitoring server itself.",
+        "definition": "query_result(sort_desc(count by (cluster) (present_over_time(up{job=\"qdbd\"}[$__range]) or present_over_time(up{job=\"qdbd\"}[1d])) or 0 * count by (cluster) (present_over_time(up{job=\"node\"}[$__range]) or present_over_time(up{job=\"node\"}[1d]))))",
         "query": {
-          "query": "query_result(sort_desc(count by (cluster) (qdb_up) or 0 * count by (cluster) (up{job=\"node\"})))",
+          "qryType": 3,
+          "query": "query_result(sort_desc(count by (cluster) (present_over_time(up{job=\"qdbd\"}[$__range]) or present_over_time(up{job=\"qdbd\"}[1d])) or 0 * count by (cluster) (present_over_time(up{job=\"node\"}[$__range]) or present_over_time(up{job=\"node\"}[1d]))))",
           "refId": "cluster"
         },
         "refresh": 2,
@@ -64,9 +65,11 @@
         "label": "Host",
         "type": "query",
         "datasource": { "type": "prometheus", "uid": "prometheus" },
-        "definition": "label_values(up{job=\"node\", cluster=\"$cluster\"}, instance)",
+        "description": "Hosts that reported in the selected time range or in the last 24 hours.",
+        "definition": "query_result(group by (instance) (present_over_time(up{job=\"node\", cluster=\"$cluster\"}[$__range]) or present_over_time(up{job=\"node\", cluster=\"$cluster\"}[1d])))",
         "query": {
-          "query": "label_values(up{job=\"node\", cluster=\"$cluster\"}, instance)",
+          "qryType": 3,
+          "query": "query_result(group by (instance) (present_over_time(up{job=\"node\", cluster=\"$cluster\"}[$__range]) or present_over_time(up{job=\"node\", cluster=\"$cluster\"}[1d])))",
           "refId": "host"
         },
         "refresh": 2,
@@ -74,7 +77,7 @@
         "multi": false,
         "includeAll": false,
         "hide": 0,
-        "regex": "",
+        "regex": "/instance=\"([^\"]+)\"/",
         "options": [],
         "current": {}
       }
@@ -93,6 +96,7 @@
       "id": 2,
       "type": "stat",
       "title": "qdbd",
+      "description": "Up means the same as in the alert QuasarDB node down. Also down when the host stopped reporting less than 24 hours ago, or when the collector never answered.",
       "gridPos": { "x": 0, "y": 1, "w": 6, "h": 3 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "fieldConfig": {
@@ -133,7 +137,7 @@
           "instant": true,
           "range": false,
           "legendFormat": "{{instance}}",
-          "expr": "qdb_up{cluster=\"$cluster\", instance=\"$host\"}"
+          "expr": "max by (cluster, instance) (last_over_time(qdb_up{cluster=\"$cluster\", instance=\"$host\"}[1m])) or 0 * group by (cluster, instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\", instance=\"$host\"}[1d]))"
         }
       ]
     },
@@ -418,7 +422,7 @@
       "id": 10,
       "type": "timeseries",
       "title": "Request rate by user",
-      "description": "One series per QuasarDB user id.",
+      "description": "The ten busiest QuasarDB user ids, and the rest together.",
       "gridPos": { "x": 0, "y": 7, "w": 8, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "fieldConfig": {
@@ -446,7 +450,7 @@
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "legendFormat": "{{instance}} uid {{uid}}",
-          "expr": "sum by (instance, uid) (rate(qdb_requests_total_count{cluster=\"$cluster\", instance=\"$host\"}[$__rate_interval]))"
+          "expr": "topk(10, sum by (instance, uid) (rate(qdb_requests_total_count{cluster=\"$cluster\", instance=\"$host\"}[$__rate_interval]))) or label_replace(sum by (instance) (sum by (instance, uid) (rate(qdb_requests_total_count{cluster=\"$cluster\", instance=\"$host\"}[$__rate_interval])) unless topk(10, sum by (instance, uid) (rate(qdb_requests_total_count{cluster=\"$cluster\", instance=\"$host\"}[$__rate_interval])))), \"uid\", \"others\", \"\", \"\")"
         }
       ]
     },
@@ -478,7 +482,7 @@
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "legendFormat": "{{instance}}",
-          "expr": "sum by (instance) (rate(qdb_requests_failures_count{cluster=\"$cluster\", instance=\"$host\"}[$__rate_interval])) or 0 * sum by (instance) (rate(qdb_requests_total_count{cluster=\"$cluster\", instance=\"$host\"}[$__rate_interval]))"
+          "expr": "sum by (instance) (rate((1 * qdb_requests_failures_count{cluster=\"$cluster\", instance=\"$host\"} or 0 * qdb_requests_total_count{cluster=\"$cluster\", instance=\"$host\"})[$__rate_interval:15s]))"
         }
       ]
     },
@@ -751,7 +755,7 @@
       "id": 19,
       "type": "timeseries",
       "title": "Persistence read and write rate",
-      "description": "QuasarDB declares these two running totals as gauges, so the slope comes from deriv(), not rate(). A restart of qdbd shows as 0.",
+      "description": "QuasarDB declares these two running totals as gauges, so the slope comes from deriv(), not rate(). A restart of qdbd shows as a gap.",
       "gridPos": { "x": 0, "y": 31, "w": 8, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "fieldConfig": {
@@ -775,13 +779,13 @@
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "legendFormat": "{{instance}} read",
-          "expr": "clamp_min(deriv(qdb_persistence_read_bytes{cluster=\"$cluster\", instance=\"$host\"}[$__rate_interval]), 0)"
+          "expr": "clamp_min(deriv(qdb_persistence_read_bytes{cluster=\"$cluster\", instance=\"$host\"}[$__rate_interval]), 0) unless on (cluster, instance) changes(qdb_startup_epoch{cluster=\"$cluster\", instance=\"$host\"}[$__rate_interval]) > 0"
         },
         {
           "refId": "B",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "legendFormat": "{{instance}} written",
-          "expr": "clamp_min(deriv(qdb_persistence_written_bytes{cluster=\"$cluster\", instance=\"$host\"}[$__rate_interval]), 0)"
+          "expr": "clamp_min(deriv(qdb_persistence_written_bytes{cluster=\"$cluster\", instance=\"$host\"}[$__rate_interval]), 0) unless on (cluster, instance) changes(qdb_startup_epoch{cluster=\"$cluster\", instance=\"$host\"}[$__rate_interval]) > 0"
         }
       ]
     },
@@ -1221,6 +1225,7 @@
       "id": 42,
       "type": "stat",
       "title": "CPU used",
+      "description": "Time that the CPUs spent on work. Waiting for the disk (iowait) and time taken by the hypervisor (steal) are not in it; \"CPU usage by mode\" shows both.",
       "gridPos": { "x": 8, "y": 63, "w": 8, "h": 3 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "fieldConfig": {
@@ -1235,7 +1240,7 @@
             "steps": [
               { "color": "green", "value": null },
               { "color": "orange", "value": 0.8 },
-              { "color": "red", "value": 0.95 }
+              { "color": "red", "value": 0.9 }
             ]
           }
         },
@@ -1257,7 +1262,7 @@
           "instant": true,
           "range": false,
           "legendFormat": "{{instance}}",
-          "expr": "1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"node\", cluster=\"$cluster\", instance=\"$host\", mode=\"idle\"}[$__rate_interval]))"
+          "expr": "1 - avg by (instance) (sum by (instance, cpu) (rate(node_cpu_seconds_total{job=\"node\", cluster=\"$cluster\", instance=\"$host\", mode=~\"idle|iowait|steal\"}[$__rate_interval])))"
         }
       ]
     },
@@ -1279,8 +1284,8 @@
             "mode": "absolute",
             "steps": [
               { "color": "green", "value": null },
-              { "color": "orange", "value": 0.85 },
-              { "color": "red", "value": 0.95 }
+              { "color": "orange", "value": 0.8 },
+              { "color": "red", "value": 0.9 }
             ]
           }
         },
@@ -1310,6 +1315,7 @@
       "id": 44,
       "type": "stat",
       "title": "Fullest filesystem",
+      "description": "Writable filesystems only, the same ones that the disk alerts look at. Orange and red are the thresholds of those alerts.",
       "gridPos": { "x": 0, "y": 66, "w": 8, "h": 3 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "fieldConfig": {
@@ -1323,8 +1329,8 @@
             "mode": "absolute",
             "steps": [
               { "color": "green", "value": null },
-              { "color": "orange", "value": 0.8 },
-              { "color": "red", "value": 0.9 }
+              { "color": "orange", "value": 0.85 },
+              { "color": "red", "value": 0.95 }
             ]
           }
         },
@@ -1347,7 +1353,7 @@
           "instant": true,
           "range": false,
           "legendFormat": "{{mountpoint}}",
-          "expr": "topk(1, max by (instance, mountpoint) (1 - node_filesystem_avail_bytes{job=\"node\", cluster=\"$cluster\", instance=\"$host\", fstype!~\"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs\"} / (node_filesystem_size_bytes{job=\"node\", cluster=\"$cluster\", instance=\"$host\", fstype!~\"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs\"} > 0)))"
+          "expr": "topk(1, max by (instance, mountpoint) (1 - node_filesystem_avail_bytes{job=\"node\", cluster=\"$cluster\", instance=\"$host\", fstype!~\"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs\"} / (node_filesystem_size_bytes{job=\"node\", cluster=\"$cluster\", instance=\"$host\", fstype!~\"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs\"} > 0) and node_filesystem_readonly{job=\"node\", cluster=\"$cluster\", instance=\"$host\", fstype!~\"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs\"} == 0))"
         }
       ]
     },
@@ -1604,6 +1610,7 @@
       "id": 51,
       "type": "timeseries",
       "title": "Filesystem usage",
+      "description": "Writable filesystems only, the same ones that the disk alerts look at. The dashed lines are the thresholds of those alerts.",
       "gridPos": { "x": 0, "y": 85, "w": 12, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "fieldConfig": {
@@ -1620,7 +1627,8 @@
             "mode": "absolute",
             "steps": [
               { "color": "transparent", "value": null },
-              { "color": "red", "value": 0.9 }
+              { "color": "orange", "value": 0.85 },
+              { "color": "red", "value": 0.95 }
             ]
           }
         },
@@ -1639,7 +1647,7 @@
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "legendFormat": "{{instance}} {{mountpoint}}",
-          "expr": "max by (instance, mountpoint) (1 - node_filesystem_avail_bytes{job=\"node\", cluster=\"$cluster\", instance=\"$host\", fstype!~\"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs\"} / (node_filesystem_size_bytes{job=\"node\", cluster=\"$cluster\", instance=\"$host\", fstype!~\"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs\"} > 0))"
+          "expr": "max by (instance, mountpoint) (1 - node_filesystem_avail_bytes{job=\"node\", cluster=\"$cluster\", instance=\"$host\", fstype!~\"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs\"} / (node_filesystem_size_bytes{job=\"node\", cluster=\"$cluster\", instance=\"$host\", fstype!~\"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs\"} > 0) and node_filesystem_readonly{job=\"node\", cluster=\"$cluster\", instance=\"$host\", fstype!~\"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs\"} == 0)"
         }
       ]
     },
@@ -1880,7 +1888,7 @@
       "fieldConfig": { "defaults": {}, "overrides": [] },
       "options": {
         "showTime": true,
-        "showLabels": false,
+        "showLabels": true,
         "showCommonLabels": false,
         "wrapLogMessage": true,
         "prettifyLogMessage": false,
