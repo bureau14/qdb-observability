@@ -309,16 +309,19 @@ Resources:
   # Terraform. EC2 gives every new group an allow-all egress rule, which
   # CloudFormation removes only when the group itself lists an egress rule. A
   # separate resource would add a duplicate of that default rule.
-  # The server calls Secrets Manager, Systems Manager and SNS, whose public
-  # addresses are not fixed.
+  # The server calls Secrets Manager, Systems Manager and SNS, all over HTTPS
+  # and at public addresses that are not fixed. The DNS and time services of
+  # the VPC need no rule: security groups do not filter them.
   ServerSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupDescription: QuasarDB monitoring server
       VpcId: !Ref ServerVpcId
       SecurityGroupEgress:
-        - Description: All outbound traffic
-          IpProtocol: "-1"
+        - Description: HTTPS to the AWS APIs
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
           CidrIp: 0.0.0.0/0
       Tags:
         - Key: Name

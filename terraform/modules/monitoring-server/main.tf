@@ -155,12 +155,15 @@ resource "aws_vpc_security_group_ingress_rule" "ingest_prefix_list" {
 
 ## Security group rules: egress
 
-# The server calls Secrets Manager, Systems Manager and SNS, whose public
-# addresses are not fixed.
-resource "aws_vpc_security_group_egress_rule" "all" {
+# The server calls Secrets Manager, Systems Manager and SNS, all over HTTPS and
+# at public addresses that are not fixed. The DNS and time services of the VPC
+# need no rule: security groups do not filter them.
+resource "aws_vpc_security_group_egress_rule" "https" {
   security_group_id = aws_security_group.server.id
-  description       = "All outbound traffic"
-  ip_protocol       = "-1"
+  description       = "HTTPS to the AWS APIs"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
   cidr_ipv4         = "0.0.0.0/0"
 
   tags = var.tags
@@ -362,7 +365,7 @@ resource "aws_instance" "server" {
   # must be in place before the instance starts.
   depends_on = [
     aws_iam_role_policy.server,
-    aws_vpc_security_group_egress_rule.all,
+    aws_vpc_security_group_egress_rule.https,
   ]
 }
 
