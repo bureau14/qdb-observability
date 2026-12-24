@@ -13,8 +13,10 @@ RestartSec=10
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
-# qdbsh writes its log to /tmp.
+# qdbsh writes its log to /tmp, and fails without a word when it cannot
+# write to the directory it is started in.
 PrivateTmp=yes
+WorkingDirectory=/tmp
 
 [Install]
 WantedBy=multi-user.target
