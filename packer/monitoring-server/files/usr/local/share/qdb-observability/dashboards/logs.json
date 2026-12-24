@@ -33,13 +33,14 @@
         "name": "cluster",
         "label": "Cluster",
         "type": "query",
-        "description": "Clusters with QuasarDB nodes come first, then the others, such as the monitoring server itself.",
+        "description": "Clusters that reported metrics in the selected time range or in the last 24 hours. Those with QuasarDB nodes come first, then the others, such as the monitoring server itself.",
         "datasource": { "type": "prometheus", "uid": "prometheus" },
         "query": {
-          "query": "query_result(sort_desc(count by (cluster) (qdb_up) or 0 * count by (cluster) (up{job=\"node\"})))",
+          "qryType": 3,
+          "query": "query_result(sort_desc(count by (cluster) (present_over_time(up{job=\"qdbd\"}[$__range]) or present_over_time(up{job=\"qdbd\"}[1d])) or 0 * count by (cluster) (present_over_time(up{job=\"node\"}[$__range]) or present_over_time(up{job=\"node\"}[1d]))))",
           "refId": "cluster"
         },
-        "definition": "query_result(sort_desc(count by (cluster) (qdb_up) or 0 * count by (cluster) (up{job=\"node\"})))",
+        "definition": "query_result(sort_desc(count by (cluster) (present_over_time(up{job=\"qdbd\"}[$__range]) or present_over_time(up{job=\"qdbd\"}[1d])) or 0 * count by (cluster) (present_over_time(up{job=\"node\"}[$__range]) or present_over_time(up{job=\"node\"}[1d]))))",
         "refresh": 2,
         "sort": 0,
         "regex": "/cluster=\"([^\"]+)\"/",
@@ -121,11 +122,26 @@
         "name": "search",
         "label": "Search",
         "type": "textbox",
-        "description": "Regular expression, not case sensitive. Empty matches every line. A backtick is not allowed.",
+        "description": "Not case sensitive. Empty matches every line. A backtick is not allowed.",
         "query": "",
         "hide": 0,
         "options": [{ "selected": true, "text": "", "value": "" }],
         "current": { "text": "", "value": "" }
+      },
+      {
+        "name": "search_as",
+        "label": "Search as",
+        "type": "custom",
+        "description": "How Search is read: as a regular expression, or as plain text in which no character is special.",
+        "query": "Regular expression : (?i), Plain text : (?i)\\Q",
+        "hide": 0,
+        "multi": false,
+        "includeAll": false,
+        "options": [
+          { "selected": true, "text": "Regular expression", "value": "(?i)" },
+          { "selected": false, "text": "Plain text", "value": "(?i)\\Q" }
+        ],
+        "current": { "text": "Regular expression", "value": "(?i)" }
       }
     ]
   },
@@ -150,7 +166,7 @@
           "refId": "A",
           "datasource": { "type": "loki", "uid": "loki" },
           "queryType": "instant",
-          "expr": "sum(count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `(?i)${search:raw}` [$__range])) or vector(0)",
+          "expr": "sum(count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `${search_as:raw}${search:raw}` [$__range])) or vector(0)",
           "legendFormat": "lines"
         }
       ],
@@ -186,7 +202,7 @@
           "refId": "A",
           "datasource": { "type": "loki", "uid": "loki" },
           "queryType": "instant",
-          "expr": "sum(count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"error|critical\"} |~ `(?i)${search:raw}` [$__range])) or vector(0)",
+          "expr": "sum(count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"error|critical\"} |~ `${search_as:raw}${search:raw}` [$__range])) or vector(0)",
           "legendFormat": "error"
         }
       ],
@@ -229,7 +245,7 @@
           "refId": "A",
           "datasource": { "type": "loki", "uid": "loki" },
           "queryType": "instant",
-          "expr": "sum(count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=\"warning\"} |~ `(?i)${search:raw}` [$__range])) or vector(0)",
+          "expr": "sum(count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=\"warning\"} |~ `${search_as:raw}${search:raw}` [$__range])) or vector(0)",
           "legendFormat": "warning"
         }
       ],
@@ -272,7 +288,7 @@
           "refId": "A",
           "datasource": { "type": "loki", "uid": "loki" },
           "queryType": "instant",
-          "expr": "count(sum by (host) (count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `(?i)${search:raw}` [$__range]))) or vector(0)",
+          "expr": "count(sum by (host) (count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `${search_as:raw}${search:raw}` [$__range]))) or vector(0)",
           "legendFormat": "hosts"
         }
       ],
@@ -318,7 +334,7 @@
           "refId": "A",
           "datasource": { "type": "loki", "uid": "loki" },
           "queryType": "range",
-          "expr": "sum by (level) (count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `(?i)${search:raw}` [$__auto]))",
+          "expr": "sum by (level) (count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `${search_as:raw}${search:raw}` [$__auto]))",
           "legendFormat": "{{level}}"
         }
       ],
@@ -425,7 +441,7 @@
           "refId": "A",
           "datasource": { "type": "loki", "uid": "loki" },
           "queryType": "range",
-          "expr": "sum by (source) (count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `(?i)${search:raw}` [$__auto]))",
+          "expr": "sum by (source) (count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `${search_as:raw}${search:raw}` [$__auto]))",
           "legendFormat": "{{source}}"
         }
       ],
@@ -467,7 +483,7 @@
           "refId": "A",
           "datasource": { "type": "loki", "uid": "loki" },
           "queryType": "instant",
-          "expr": "topk(10, sum by (host, source) (count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `(?i)${search:raw}` [$__range])))",
+          "expr": "topk(10, sum by (host, source) (count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `${search_as:raw}${search:raw}` [$__range])))",
           "legendFormat": "{{host}} {{source}}"
         }
       ],
@@ -525,7 +541,7 @@
           "refId": "A",
           "datasource": { "type": "loki", "uid": "loki" },
           "queryType": "instant",
-          "expr": "topk(10, sum by (host, source) (count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"warning|error|critical\"} |~ `(?i)${search:raw}` [$__range])))",
+          "expr": "topk(10, sum by (host, source) (count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"warning|error|critical\"} |~ `${search_as:raw}${search:raw}` [$__range])))",
           "legendFormat": "{{host}} {{source}}"
         }
       ],
@@ -584,7 +600,7 @@
       "id": 12,
       "type": "logs",
       "title": "All matching lines",
-      "description": "Newest first, at most 500 lines.",
+      "description": "Newest first, at most 500 lines. For older ones, narrow the time range or open the query in Explore.",
       "gridPos": { "x": 0, "y": 22, "w": 24, "h": 14 },
       "datasource": { "type": "loki", "uid": "loki" },
       "targets": [
@@ -594,13 +610,13 @@
           "queryType": "range",
           "direction": "backward",
           "maxLines": 500,
-          "expr": "{cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `(?i)${search:raw}`"
+          "expr": "{cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `${search_as:raw}${search:raw}`"
         }
       ],
       "fieldConfig": { "defaults": {}, "overrides": [] },
       "options": {
         "showTime": true,
-        "showLabels": false,
+        "showLabels": true,
         "showCommonLabels": false,
         "wrapLogMessage": true,
         "prettifyLogMessage": false,
@@ -623,13 +639,13 @@
           "queryType": "range",
           "direction": "backward",
           "maxLines": 500,
-          "expr": "{cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"warning|error|critical\"} |~ `(?i)${search:raw}`"
+          "expr": "{cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"warning|error|critical\"} |~ `${search_as:raw}${search:raw}`"
         }
       ],
       "fieldConfig": { "defaults": {}, "overrides": [] },
       "options": {
         "showTime": true,
-        "showLabels": false,
+        "showLabels": true,
         "showCommonLabels": false,
         "wrapLogMessage": true,
         "prettifyLogMessage": false,
