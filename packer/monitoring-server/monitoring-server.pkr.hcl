@@ -1,7 +1,9 @@
 packer {
+  required_version = ">= 1.10.0, < 2.0.0"
+
   required_plugins {
     amazon = {
-      version = ">= 1.3.0"
+      version = ">= 1.3.0, < 2.0.0"
       source  = "github.com/hashicorp/amazon"
     }
   }
@@ -26,7 +28,21 @@ variable "subnet_id" {
 
 variable "ssh_source_cidrs" {
   type        = list(string)
-  description = "CIDR ranges that Packer connects from. The temporary security group opens SSH to these and to nothing else."
+  description = "CIDR ranges that Packer connects from, as narrow as possible: the /32 of one machine is enough. The temporary security group opens SSH to these and to nothing else."
+
+  # Packer opens SSH to every address when the list is empty.
+  validation {
+    condition     = length(var.ssh_source_cidrs) > 0
+    error_message = "The list of SSH source ranges must not be empty."
+  }
+  validation {
+    condition     = alltrue([for c in var.ssh_source_cidrs : can(cidrhost(c, 0))])
+    error_message = "Every SSH source range must be a valid CIDR range, such as 10.0.0.0/16."
+  }
+  validation {
+    condition     = alltrue([for c in var.ssh_source_cidrs : length(regexall("/0+$", c)) == 0])
+    error_message = "An SSH source range must not cover every address: 0.0.0.0/0 and ::/0 are refused."
+  }
 }
 
 variable "associate_public_ip_address" {
@@ -74,6 +90,11 @@ variable "root_volume_size_gb" {
   type        = number
   default     = 16
   description = "Size of the root volume of the image, in GiB. State is kept on a separate data volume."
+
+  validation {
+    condition     = var.root_volume_size_gb >= 8 && floor(var.root_volume_size_gb) == var.root_volume_size_gb
+    error_message = "The root volume size must be a whole number of GiB, 8 or more."
+  }
 }
 
 variable "grafana_version" {
@@ -107,6 +128,11 @@ variable "prometheus_sha256" {
     amd64 = "69b8fa6c5edd912da5f5ad1d8a89520c325cd859a0838b30bf98621e593dac89"
   }
   description = "SHA-256 of the Prometheus release archive per architecture. Changes together with prometheus_version."
+
+  validation {
+    condition     = alltrue([for a in ["arm64", "amd64"] : can(regex("^[0-9a-f]{64}$", var.prometheus_sha256[a]))])
+    error_message = "The map must hold a SHA-256 in lowercase hexadecimal for arm64 and for amd64."
+  }
 }
 
 ## Locals
@@ -193,10 +219,14 @@ source "amazon-ebs" "monitoring_server" {
 build {
   sources = ["source.amazon-ebs.monitoring_server"]
 
-  # The first boot of the base image is still configuring itself.
+  # The first boot of the base image is still configuring itself. cloud-init
+  # exits with 2 after an error that it recovered from, and with 1 after one
+  # that it did not.
   provisioner "shell" {
     inline = [
-      "cloud-init status --wait >/dev/null || true",
+      "rc=0; cloud-init status --wait >/dev/null || rc=$?",
+      "if [ $rc -ne 0 ]; then cloud-init status --long || true; fi",
+      "if [ $rc -eq 2 ]; then echo 'note: cloud-init reports a recoverable error; the build goes on'; elif [ $rc -ne 0 ]; then echo 'cloud-init failed' >&2; exit 1; fi",
       "mkdir -p ${local.build_dir}/files ${local.build_dir}/node",
     ]
   }
