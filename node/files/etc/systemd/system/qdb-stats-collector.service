@@ -40,6 +40,10 @@ RestrictRealtime=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 RestrictNamespaces=yes
 LockPersonality=yes
+# Any other system call fails with EPERM instead of killing the collector.
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
 # Slowed down before it is killed. It normally uses about 50 MB.
 MemoryHigh=192M
 MemoryMax=256M
