@@ -1,7 +1,9 @@
 packer {
+  required_version = ">= 1.10.0, < 2.0.0"
+
   required_plugins {
     amazon = {
-      version = ">= 1.3.0"
+      version = ">= 1.3.0, < 2.0.0"
       source  = "github.com/hashicorp/amazon"
     }
   }
@@ -20,16 +22,34 @@ variable "region" {
 variable "vpc_id" {
   type        = string
   description = "VPC of the build instance."
+
+  validation {
+    condition     = can(regex("^vpc-[0-9a-f]+$", var.vpc_id))
+    error_message = "The vpc_id must be the ID of a VPC, vpc- and hexadecimal digits."
+  }
 }
 
 variable "subnet_id" {
   type        = string
   description = "Subnet of the build instance. It needs a route to the internet for package downloads."
+
+  validation {
+    condition     = can(regex("^subnet-[0-9a-f]+$", var.subnet_id))
+    error_message = "The subnet_id must be the ID of a subnet, subnet- and hexadecimal digits."
+  }
 }
 
+# The Amazon plugin takes an empty list as 0.0.0.0/0, so empty is refused too.
 variable "ssh_source_cidrs" {
   type        = list(string)
   description = "CIDR ranges that Packer connects from. The temporary security group opens SSH to these and to nothing else."
+
+  validation {
+    condition = length(var.ssh_source_cidrs) > 0 && alltrue([
+      for c in var.ssh_source_cidrs : can(cidrhost(c, 0)) && !can(regex("/0+$", c))
+    ])
+    error_message = "The ssh_source_cidrs must name at least one CIDR range, such as 10.0.0.0/16, and none that covers every address."
+  }
 }
 
 variable "associate_public_ip_address" {
@@ -71,6 +91,11 @@ variable "qdb_version" {
   type        = string
   default     = "3.14.4"
   description = "QuasarDB version to install."
+
+  validation {
+    condition     = can(regex("^[0-9]+[.][0-9]+[.][0-9]+$", var.qdb_version))
+    error_message = "The qdb_version must have three numbers, such as 3.14.4."
+  }
 }
 
 ## Locals
@@ -154,9 +179,13 @@ source "amazon-ebs" "qdb_rest" {
 build {
   sources = ["source.amazon-ebs.qdb_rest"]
 
+  # cloud-init exits with 1 when the first boot failed and with 2 after an
+  # error that it recovered from.
   provisioner "shell" {
     inline = [
-      "cloud-init status --wait >/dev/null || true",
+      "rc=0; cloud-init status --wait || rc=$?",
+      "if [ $rc -ne 0 ]; then echo \"cloud-init ended with exit status $rc\"; cloud-init status --long || true; fi",
+      "if [ $rc -ne 0 ] && [ $rc -ne 2 ]; then exit 1; fi",
       "mkdir -p ${local.build_dir}/files ${local.build_dir}/node",
     ]
   }
