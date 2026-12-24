@@ -188,6 +188,7 @@ build {
       "${local.repo_root}/packer/common/scripts/base.sh",
       "${path.root}/scripts/install.sh",
       "${local.repo_root}/packer/common/scripts/cleanup.sh",
+      "${path.root}/scripts/check-image.sh",
     ]
   }
 
