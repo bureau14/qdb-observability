@@ -13,7 +13,7 @@ variable "name" {
 }
 
 variable "tags" {
-  description = "Tags to put on every taggable resource, in addition to the Name tag."
+  description = "Tags to put on every taggable resource. The module sets the Name tag itself and ignores one given here. Tags are readable by everyone who can describe the resources, so never put a secret in one."
   type        = map(string)
   default     = {}
 }
@@ -45,7 +45,7 @@ variable "vpc_id" {
 }
 
 variable "subnet_id" {
-  description = "ID of the existing private subnet of the server. It needs a route to the AWS APIs, through a NAT gateway or VPC endpoints. The data volume stays in the zone of the first subnet, so a move to another zone needs a migration of the data."
+  description = "ID of the existing private subnet of the server. It needs a route to the AWS APIs, through a NAT gateway or VPC endpoints. A subnet that assigns public IPv4 addresses is refused, and so is a later move to another availability zone: the data volume cannot follow."
   type        = string
 }
 
@@ -69,14 +69,26 @@ variable "data_volume_size_gb" {
   default     = 50
 }
 
+variable "data_volume_iops" {
+  description = "Provisioned IOPS of the data volume, from 3000 to 80000. AWS allows at most 500 per GiB of its size."
+  type        = number
+  default     = 3000
+}
+
+variable "data_volume_throughput_mibps" {
+  description = "Provisioned throughput of the data volume in MiB/s, from 125 to 2000. AWS allows at most 0.25 per provisioned IOPS. Some releases of the AWS provider refuse more than 1000."
+  type        = number
+  default     = 125
+}
+
 variable "metrics_retention_days" {
-  description = "Number of days the server keeps metrics."
+  description = "Number of days the server keeps metrics, from 1 to 3650."
   type        = number
   default     = 30
 }
 
 variable "logs_retention_days" {
-  description = "Number of days the server keeps logs."
+  description = "Number of days the server keeps logs, from 1 to 3650."
   type        = number
   default     = 30
 }
@@ -113,10 +125,24 @@ variable "ingest_ingress_prefix_list_id" {
   default     = ""
 }
 
+## Encryption and permissions
+
+variable "kms_key_arn" {
+  description = "ARN of a customer managed KMS key that encrypts the data volume, the root volume and the secret. Leave empty for the default keys of the account. Decide before the first apply: the data volume cannot change its key. The key policy must allow the server role and whoever deploys to use the key."
+  type        = string
+  default     = ""
+}
+
+variable "permissions_boundary_arn" {
+  description = "ARN of an IAM policy to set as the permissions boundary of the server role. Leave empty for none. The boundary must allow what the role needs."
+  type        = string
+  default     = ""
+}
+
 ## Alerts
 
 variable "alert_sns_topic_arn" {
-  description = "ARN of the SNS topic that receives alerts. Leave empty to publish no alerts. If the topic is encrypted with a customer managed KMS key, the key policy must allow the server role to use the key."
+  description = "ARN of the standard SNS topic that receives alerts. A FIFO topic is refused: it drops a recovery that follows its alert within five minutes. Leave empty to publish no alerts. If the topic is encrypted with a customer managed KMS key, the key policy must allow the server role to use the key."
   type        = string
   default     = ""
 }

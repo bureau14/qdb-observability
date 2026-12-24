@@ -45,12 +45,6 @@ Metadata:
   AWS::CloudFormation::Interface:
     ParameterGroups:
       - Label:
-          default: Instance
-        Parameters:
-          - ServerAmiId
-          - ServerInstanceType
-          - ServerInstanceEnabled
-      - Label:
           default: Network
         Parameters:
           - ServerVpcId
@@ -58,14 +52,7 @@ Metadata:
           - ServerAvailabilityZone
           - ServerPrivateIp
       - Label:
-          default: Storage and retention
-        Parameters:
-          - ServerRootVolumeSizeGb
-          - ServerDataVolumeSizeGb
-          - ServerMetricsRetentionDays
-          - ServerLogsRetentionDays
-      - Label:
-          default: Access
+          default: Access (optional, but without a UI source nobody can open Grafana)
         Parameters:
           - ServerUiIngressCidr
           - ServerUiIngressPrefixListId
@@ -73,7 +60,27 @@ Metadata:
           - ServerIngestIngressCidr
           - ServerIngestIngressPrefixListId
       - Label:
-          default: Alerts
+          default: Instance
+        Parameters:
+          - ServerAmiId
+          - ServerInstanceType
+          - ServerInstanceEnabled
+      - Label:
+          default: Storage and retention
+        Parameters:
+          - ServerRootVolumeSizeGb
+          - ServerDataVolumeSizeGb
+          - ServerDataVolumeIops
+          - ServerDataVolumeThroughputMibps
+          - ServerMetricsRetentionDays
+          - ServerLogsRetentionDays
+      - Label:
+          default: Encryption and permissions (optional)
+        Parameters:
+          - ServerKmsKeyArn
+          - ServerPermissionsBoundaryArn
+      - Label:
+          default: Alerts (optional)
         Parameters:
           - ServerAlertSnsTopicArn
     ParameterLabels:
@@ -90,27 +97,35 @@ Metadata:
       ServerAvailabilityZone:
         default: Availability zone of the subnet
       ServerPrivateIp:
-        default: Private IP address
+        default: Private IP address (optional)
       ServerRootVolumeSizeGb:
         default: Root volume size (GiB)
       ServerDataVolumeSizeGb:
         default: Data volume size (GiB)
+      ServerDataVolumeIops:
+        default: Data volume IOPS
+      ServerDataVolumeThroughputMibps:
+        default: Data volume throughput (MiB/s)
       ServerMetricsRetentionDays:
         default: Metrics retention (days)
       ServerLogsRetentionDays:
         default: Logs retention (days)
       ServerUiIngressCidr:
-        default: CIDR that may open Grafana
+        default: CIDR that may open Grafana (optional)
       ServerUiIngressPrefixListId:
-        default: Prefix list that may open Grafana
+        default: Prefix list that may open Grafana (optional)
       ServerUiIngressSecurityGroupId:
-        default: Security group that may open Grafana
+        default: Security group that may open Grafana (optional)
       ServerIngestIngressCidr:
-        default: CIDR that may push metrics and logs
+        default: CIDR that may push metrics and logs (optional)
       ServerIngestIngressPrefixListId:
-        default: Prefix list that may push metrics and logs
+        default: Prefix list that may push metrics and logs (optional)
+      ServerKmsKeyArn:
+        default: KMS key for the volumes and the secret (optional)
+      ServerPermissionsBoundaryArn:
+        default: Permissions boundary of the server role (optional)
       ServerAlertSnsTopicArn:
-        default: SNS topic for alerts
+        default: SNS topic for alerts (optional)
 
 Parameters:
   ServerAmiId:
@@ -212,6 +227,26 @@ Parameters:
       Size in GiB of the data volume that stores the metrics and logs, a whole
       number. [Type: String] [Example: 50]
 
+  # The defaults of the next two are what every gp3 volume has without extra
+  # cost.
+  ServerDataVolumeIops:
+    Type: String
+    Default: "3000"
+    AllowedPattern: "^([3-9][0-9]{3}|[1-7][0-9]{4}|80000)$"
+    ConstraintDescription: must be a whole number from 3000 to 80000
+    Description: >-
+      Provisioned IOPS of the data volume, from 3000 to 80000. AWS allows at
+      most 500 per GiB of its size. [Type: String] [Example: 3000]
+
+  ServerDataVolumeThroughputMibps:
+    Type: String
+    Default: "125"
+    AllowedPattern: "^(12[5-9]|1[3-9][0-9]|[2-9][0-9]{2}|1[0-9]{3}|2000)$"
+    ConstraintDescription: must be a whole number from 125 to 2000
+    Description: >-
+      Provisioned throughput of the data volume in MiB/s, from 125 to 2000. AWS
+      allows at most 0.25 per provisioned IOPS. [Type: String] [Example: 125]
+
   ServerMetricsRetentionDays:
     Type: String
     Default: "30"
@@ -283,6 +318,31 @@ Parameters:
       query APIs, so a source admitted here can read all stored metrics and
       logs. [Type: String] [Example: pl-xxxxxxxxxxxxxxxxx]
 
+  # An alias is refused, as it is by Terraform, where every plan would show a
+  # difference.
+  ServerKmsKeyArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(arn:[a-z0-9-]+:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+)?$"
+    ConstraintDescription: must be empty or a KMS key ARN, not an alias
+    Description: >-
+      ARN of a customer managed KMS key that encrypts the data volume, the root
+      volume and the secret. Leave empty for the default keys of the account.
+      Decide when the stack is created: the data volume cannot change its key,
+      and an update that tries fails. The key policy must allow the server role
+      and whoever deploys to use the key. [Type: String]
+      [Example: arn:aws:kms:us-east-1:111122223333:key/example]
+
+  ServerPermissionsBoundaryArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(arn:[a-z0-9-]+:iam::([0-9]{12}|aws):policy/[A-Za-z0-9+=,.@_/-]+)?$"
+    ConstraintDescription: must be empty or an IAM policy ARN
+    Description: >-
+      ARN of an IAM policy to set as the permissions boundary of the server
+      role. Leave empty for none. The boundary must allow what the role needs.
+      [Type: String] [Example: arn:aws:iam::111122223333:policy/example]
+
   # SNS allows a dot in a topic name only in the .fifo suffix, so the pattern
   # without a dot refuses FIFO topics.
   ServerAlertSnsTopicArn:
@@ -326,6 +386,8 @@ Conditions:
   HasUiIngressSecurityGroup: !Not [!Equals [!Ref ServerUiIngressSecurityGroupId, ""]]
   HasIngestIngressCidr: !Not [!Equals [!Ref ServerIngestIngressCidr, ""]]
   HasIngestIngressPrefixList: !Not [!Equals [!Ref ServerIngestIngressPrefixListId, ""]]
+  HasKmsKey: !Not [!Equals [!Ref ServerKmsKeyArn, ""]]
+  HasPermissionsBoundary: !Not [!Equals [!Ref ServerPermissionsBoundaryArn, ""]]
   HasAlertSnsTopic: !Not [!Equals [!Ref ServerAlertSnsTopicArn, ""]]
 
 Resources:
@@ -496,6 +558,7 @@ Resources:
     UpdateReplacePolicy: Delete
     Properties:
       Description: Grafana admin password of the QuasarDB monitoring server
+      KmsKeyId: !If [HasKmsKey, !Ref ServerKmsKeyArn, !Ref AWS::NoValue]
       Tags:
         - Key: Name
           Value: !Sub "${AWS::StackName}-grafana-admin"
@@ -506,6 +569,7 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       Description: Role of the QuasarDB monitoring server
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref ServerPermissionsBoundaryArn, !Ref AWS::NoValue]
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -555,6 +619,21 @@ Resources:
                 Effect: Allow
                 Action: secretsmanager:PutSecretValue
                 Resource: !Ref ServerAdminSecret
+              # Secrets Manager uses the key in the name of the caller. The key
+              # encrypts the volumes too, but that is no work of the server
+              # role. The context limits the role to this one secret.
+              - !If
+                - HasKmsKey
+                - Sid: UseKeyOfGrafanaAdminSecret
+                  Effect: Allow
+                  Action:
+                    - kms:Decrypt
+                    - kms:GenerateDataKey
+                  Resource: !Ref ServerKmsKeyArn
+                  Condition:
+                    StringEquals:
+                      kms:EncryptionContext:SecretARN: !Ref ServerAdminSecret
+                - !Ref AWS::NoValue
               - !If
                 - HasAlertSnsTopic
                 - Sid: PublishAlerts
@@ -592,8 +671,8 @@ Resources:
 
   # Independent of the instance, so that it exists while the instance is
   # disabled. It is deleted with the stack, as it is by a Terraform destroy.
-  # CloudFormation supports no change of the zone, so an update with a new one
-  # fails and leaves the volume as it is. The snapshot policy is a second line
+  # CloudFormation supports no change of the zone or the key, so an update with
+  # a new one fails and leaves the volume as it is. The snapshot policy is a second line
   # of defence, for a change that would replace the volume after all.
   ServerDataVolume:
     Type: AWS::EC2::Volume
@@ -603,7 +682,10 @@ Resources:
       AvailabilityZone: !Ref ServerAvailabilityZone
       VolumeType: gp3
       Size: !Ref ServerDataVolumeSizeGb
+      Iops: !Ref ServerDataVolumeIops
+      Throughput: !Ref ServerDataVolumeThroughputMibps
       Encrypted: true
+      KmsKeyId: !If [HasKmsKey, !Ref ServerKmsKeyArn, !Ref AWS::NoValue]
       Tags:
         - Key: Name
           Value: !Sub "${AWS::StackName}-data"
@@ -639,6 +721,7 @@ Resources:
             VolumeType: gp3
             VolumeSize: !Ref ServerRootVolumeSizeGb
             Encrypted: true
+            KmsKeyId: !If [HasKmsKey, !Ref ServerKmsKeyArn, !Ref AWS::NoValue]
             DeleteOnTermination: true
       # The AMI holds all boot logic; these settings are its only input. The
       # text is byte for byte the one that the Terraform module renders. The

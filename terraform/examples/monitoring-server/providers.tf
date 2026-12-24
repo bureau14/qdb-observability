@@ -3,8 +3,10 @@ terraform {
 
   required_providers {
     aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.10"
+      source = "hashicorp/aws"
+      # The module sets the lower bound only. A root also needs an upper one,
+      # because a new major release can break it.
+      version = ">= 6.10, < 7.0"
     }
   }
 }
