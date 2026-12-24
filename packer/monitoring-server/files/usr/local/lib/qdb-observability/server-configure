@@ -65,13 +65,14 @@ region_of() {
 
 # data_directory NAME OWNER GROUP
 # The volume outlives the instance, and a later image can number its users
-# differently: what belongs to someone else is handed over.
+# differently: whatever in it belongs to someone else is handed over, also
+# when only a file deep below does. Links are not followed, and a link in
+# place of the directory is refused: it would lead root out of the volume.
 data_directory() {
   d=$DATA/$1
+  [ ! -L "$d" ] || die "$d is a symbolic link; it must be a directory"
   mkdir -p "$d"
-  if [ "$(stat -c %U:%G "$d")" != "$2:$3" ]; then
-    chown -R "$2:$3" "$d"
-  fi
+  find "$d" -xdev \( ! -user "$2" -o ! -group "$3" \) -exec chown -h "$2:$3" {} +
   chmod 0750 "$d"
 }
 
