@@ -1,0 +1,112 @@
+#!/bin/bash
+# First boot of a fixture qdbd node: gets the keys of the cluster, writes
+# qdbd.conf and leaves the rest to qdbd.service.
+#
+# Node 1 makes the keys and the users and publishes them in two secrets.
+# Every other node waits for them. Settings come from
+# /etc/qdb-fixture/fixture.env, which the deployment writes:
+#
+#   FIXTURE_BUNDLE_SECRET_ID      secret that carries the keys of the cluster
+#   FIXTURE_MONITORING_SECRET_ID  secret that carries the monitoring user's key
+#   FIXTURE_NODE_INDEX            1, 2, ...
+#   FIXTURE_NODE_COUNT            number of nodes
+#   FIXTURE_SEED                  address of node 1; empty on node 1
+
+set -euo pipefail
+
+SETTINGS=/etc/qdb-fixture/fixture.env
+LIB=/usr/local/lib/qdb-fixture
+BUNDLE=/run/qdb-fixture/bundle
+CONFIGURED=/etc/qdb/qdbd.conf
+
+setting() {
+  sed -n "s/^$1=//p" "$SETTINGS" | tail -n 1
+}
+
+region_of() {
+  cut -d: -f4 <<<"$1"
+}
+
+# add_user NAME UID PRIVILEGES
+add_user() {
+  qdb_user_add -u "$1" --uid "$2" --privileges "$3" \
+    -p "$BUNDLE/users.conf" -s "$BUNDLE/$1.key" >/dev/null
+}
+
+# The monitoring user gets no privileges: statistics need none.
+make_bundle() {
+  qdb_cluster_keygen -p "$BUNDLE/cluster_public.key" -s "$BUNDLE/cluster_private.key" >/dev/null
+  add_user workload 3 16894
+  add_user qdb_rest 4 16894
+  add_user monitoring 10 0
+}
+
+# The monitoring key goes first, so that an instance that sees the bundle
+# also finds the key.
+publish_bundle() {
+  aws secretsmanager put-secret-value --region "$(region_of "$monitoring_secret")" \
+    --secret-id "$monitoring_secret" --secret-string "file://$BUNDLE/monitoring.key" >/dev/null
+  "$LIB/bundle" publish "$bundle_secret" "$BUNDLE"
+}
+
+install_keys() {
+  install -o qdb -g qdb -m 0600 "$BUNDLE/cluster_private.key" /etc/qdb/cluster_private.key
+  install -o qdb -g qdb -m 0644 "$BUNDLE/cluster_public.key" /usr/share/qdb/cluster_public.key
+  install -o qdb -g qdb -m 0644 "$BUNDLE/users.conf" /etc/qdb/users.conf
+  install -o root -g root -m 0600 "$BUNDLE/workload.key" /etc/qdb-fixture/workload.key
+}
+
+write_qdbd_conf() {
+  address=$(hostname -I | cut -d' ' -f1)
+  peers=""
+  if [ -n "$seed" ]; then peers="\"$seed:2836\""; fi
+  cat >"$CONFIGURED" <<EOF
+{
+  "local": {
+    "depot": {"rocksdb": {"root": "/var/lib/qdb"}},
+    "logger": {"log_directory": "/var/log/qdb"},
+    "network": {"listen_on": "$address:2836", "log_slow_operation_ms": 100},
+    "chord": {"node_id": "$index/$count", "bootstrapping_peers": [$peers]}
+  },
+  "global": {
+    "security": {
+      "enabled": true,
+      "user_list": "/etc/qdb/users.conf",
+      "cluster_private_file": "/etc/qdb/cluster_private.key"
+    }
+  }
+}
+EOF
+  chown qdb:qdb "$CONFIGURED"
+}
+
+if [ -e "$CONFIGURED" ]; then exit 0; fi
+
+bundle_secret=$(setting FIXTURE_BUNDLE_SECRET_ID)
+monitoring_secret=$(setting FIXTURE_MONITORING_SECRET_ID)
+index=$(setting FIXTURE_NODE_INDEX)
+count=$(setting FIXTURE_NODE_COUNT)
+seed=$(setting FIXTURE_SEED)
+
+install -d -m 0700 "$BUNDLE"
+# Only node 1 may make the keys, and only when the secret is known to be
+# empty. Every other node waits for them.
+published=0
+if [ "$index" = 1 ]; then
+  "$LIB/bundle" exists "$bundle_secret" || published=$?
+fi
+case "$published" in
+  0) "$LIB/bundle" fetch "$bundle_secret" "$BUNDLE" ;;
+  3)
+    make_bundle
+    publish_bundle
+    ;;
+  *)
+    echo "qdbd-configure: cannot tell whether $bundle_secret has a value" >&2
+    exit 1
+    ;;
+esac
+
+install_keys
+write_qdbd_conf
+rm -rf "$BUNDLE"

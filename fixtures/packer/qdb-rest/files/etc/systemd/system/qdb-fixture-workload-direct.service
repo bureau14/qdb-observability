@@ -1,0 +1,12 @@
+[Unit]
+Description=Fixture workload straight against the cluster
+Requires=qdb-fixture.service
+After=qdb-fixture.service
+
+[Service]
+ExecStart=/usr/local/lib/qdb-fixture/workload-direct
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

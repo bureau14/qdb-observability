@@ -1,0 +1,17 @@
+[Unit]
+Description=Configure the fixture qdbd node at first boot
+After=cloud-config.service network-online.target
+Wants=network-online.target
+# qdbd needs its configuration, and the node component of qdb-observability
+# needs the monitoring user's key to be published.
+Before=qdbd.service qdb-observability-node.service
+ConditionPathExists=/etc/qdb-fixture/fixture.env
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=1000
+ExecStart=/usr/local/lib/qdb-fixture/qdbd-configure
+
+[Install]
+WantedBy=multi-user.target

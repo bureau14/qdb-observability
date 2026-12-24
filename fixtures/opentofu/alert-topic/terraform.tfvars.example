@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars, which git ignores, and fill in your own values.
+
+region = "us-east-1"
+name   = "qdb-fixture-alerts"
+
+tags = {
+  Environment = "example"
+}

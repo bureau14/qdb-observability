@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Shares a directory of small files between the fixture instances through
+one AWS Secrets Manager secret.
+
+    bundle exists SECRET_ID             exit 0 when the secret has a value, 3
+                                        when it has none, any other status
+                                        when that is not known
+    bundle publish SECRET_ID DIRECTORY  store the files of DIRECTORY
+    bundle fetch SECRET_ID DIRECTORY    wait for a value, then write the files
+
+The first node makes the keys of the cluster and publishes them. The other
+instances fetch them. The secret value is a JSON object of file name to
+file content.
+"""
+
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+
+WAIT_SECONDS = 900
+POLL_SECONDS = 10
+
+
+def region_of(secret_id):
+    return secret_id.split(":")[3]
+
+
+def aws(secret_id, *args):
+    return subprocess.run(
+        ["aws", "secretsmanager", *args, "--region", region_of(secret_id), "--secret-id", secret_id],
+        capture_output=True,
+        text=True,
+    )
+
+
+def read_value(secret_id):
+    """The secret value, or None when the secret has no value yet."""
+    r = aws(secret_id, "get-secret-value", "--query", "SecretString", "--output", "text")
+    if r.returncode == 0:
+        return r.stdout
+    if "ResourceNotFoundException" in r.stderr:
+        return None
+    raise RuntimeError(r.stderr.strip())
+
+
+def wait_for_value(secret_id):
+    deadline = time.monotonic() + WAIT_SECONDS
+    while time.monotonic() < deadline:
+        try:
+            v = read_value(secret_id)
+            if v is not None:
+                return v
+        except RuntimeError as e:
+            # The instance role can take a moment to become usable.
+            print(f"bundle: {e}", file=sys.stderr)
+        time.sleep(POLL_SECONDS)
+    raise SystemExit(f"bundle: {secret_id} has no value after {WAIT_SECONDS}s")
+
+
+def read_files(directory):
+    return {p.name: p.read_text() for p in sorted(pathlib.Path(directory).iterdir()) if p.is_file()}
+
+
+def write_files(directory, files):
+    d = pathlib.Path(directory)
+    d.mkdir(parents=True, exist_ok=True)
+    for name, content in files.items():
+        p = d / pathlib.Path(name).name
+        p.touch(mode=0o600)
+        p.write_text(content)
+
+
+NO_VALUE = 3
+
+
+def exists(secret_id):
+    """A failed call is tried again: "no value" must never be a guess, because
+    the first node answers it by making new keys. Its exit status is one that
+    a crash of this program cannot produce."""
+    deadline = time.monotonic() + WAIT_SECONDS
+    while time.monotonic() < deadline:
+        try:
+            return 0 if read_value(secret_id) is not None else NO_VALUE
+        except RuntimeError as e:
+            print(f"bundle: {e}", file=sys.stderr)
+        time.sleep(POLL_SECONDS)
+    return 2
+
+
+def publish(secret_id, directory):
+    # The value holds private keys. It goes through a file that only this
+    # user can read, because every local process can read a command line.
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+        json.dump(read_files(directory), f)
+        f.flush()
+        r = aws(secret_id, "put-secret-value", "--secret-string", f"file://{f.name}")
+    if r.returncode != 0:
+        raise SystemExit(f"bundle: {r.stderr.strip()}")
+    return 0
+
+
+def fetch(secret_id, directory):
+    write_files(directory, json.loads(wait_for_value(secret_id)))
+    return 0
+
+
+COMMANDS = {"exists": exists, "publish": publish, "fetch": fetch}
+
+if __name__ == "__main__":
+    if len(sys.argv) < 3 or sys.argv[1] not in COMMANDS:
+        raise SystemExit(__doc__)
+    sys.exit(COMMANDS[sys.argv[1]](*sys.argv[2:]))

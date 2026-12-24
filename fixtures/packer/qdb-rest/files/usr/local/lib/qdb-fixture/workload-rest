@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""A small, endless workload through the REST API on this host: logs in as
+the workload user, runs a query every two seconds, and sends a query that
+fails every now and then so that errors show up too.
+"""
+
+import json
+import pathlib
+import ssl
+import time
+import urllib.error
+import urllib.request
+
+BASE = "https://127.0.0.1:40443"
+USER_KEY = pathlib.Path("/etc/qdb-fixture/workload.key")
+QUERY = "SELECT count(price), avg(price), sum(volume) FROM fixture_ticks IN RANGE(now, -10min)"
+FAILING_QUERY = "SELECT count(price) FROM fixture_no_such_table IN RANGE(now, -10min)"
+FAILING_EVERY = 30
+
+# qdb_rest makes a self-signed certificate at every start.
+TLS = ssl.create_default_context()
+TLS.check_hostname = False
+TLS.verify_mode = ssl.CERT_NONE
+
+
+def post(path, body, token=None):
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    r = urllib.request.Request(BASE + path, data=body, headers=headers, method="POST")
+    with urllib.request.urlopen(r, context=TLS, timeout=30) as response:
+        return json.load(response)
+
+
+def login():
+    return post("/api/v2/auth/login", USER_KEY.read_bytes())["access_token"]
+
+
+def run(query, token):
+    return post("/api/query", json.dumps({"query": query}).encode(), token)
+
+
+def step(n, token):
+    """Runs one query and returns the token to use next: None after a 401."""
+    try:
+        run(FAILING_QUERY if n % FAILING_EVERY == 0 else QUERY, token)
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            return None
+    return token
+
+
+def main():
+    token, n = None, 0
+    while True:
+        n += 1
+        try:
+            token = step(n, token or login())
+        except OSError as e:
+            print(f"workload-rest: {e}", flush=True)
+            time.sleep(10)
+        time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()
