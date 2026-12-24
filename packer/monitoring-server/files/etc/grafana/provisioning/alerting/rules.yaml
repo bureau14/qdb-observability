@@ -2,14 +2,44 @@
 # notifications.yaml, which server-configure writes at boot.
 #
 # Every rule has the same shape: query A returns one series per thing that
-# can be wrong, and B compares it with a threshold. A query that returns
-# nothing means nothing is wrong (noDataState: OK).
+# can be wrong, with its value also while it is healthy, and B compares it
+# with a threshold. The healthy value matters: Grafana keeps the state of a
+# series that is missing from a result, so a recovery that only shows as a
+# missing series would not reset the "for" timer.
 #
 # Nodes push, so a host that is gone sends nothing at all. The "down" rules
-# therefore ask which series were present during the last day and are not
-# present and healthy now. A host that is removed on purpose keeps alerting
-# for a day; silence it in Grafana.
+# therefore ask which series were present during the last day, and give 0 to
+# each that is not present and healthy now. The dashboards use the same
+# expressions. A host that is removed on purpose keeps alerting for a day;
+# silence it in Grafana. After that day the host is forgotten: the alert
+# resolves with the annotation grafana_state_reason "MissingSeries", which
+# means "no longer watched" and not "recovered".
+#
+# Missing data is no recovery either:
+#   noDataState: KeepLast             the whole result is empty
+#   missing_series_evals_to_resolve   one series is gone; the number of
+#                                     evaluations that make up a day
+# noDataState: OK is only for the log rules, where an empty result means that
+# nothing was logged.
+#
+# A counter that appears for the first time with a value has increased from
+# zero, but rate() and increase() need a sample to compare it with. Where a
+# counter is created by its first event, a subquery such as
+# (counter or 0 * something that is always there)[5m:15s] supplies the zeros.
+#
+# The label "category" separates what the alerts are about, for a
+# notification policy or a silence: availability, database, rest, host, log,
+# monitoring.
 apiVersion: 1
+
+# Grafana keeps its rules in a database on the data volume, so a rule that
+# is removed from this file lives on after the image is replaced. To retire
+# a rule, remove it below and name it here. Keep the entry for as long as a
+# server that still has the rule may be upgraded.
+#
+# deleteRules:
+#   - orgId: 1
+#     uid: qdb-name-of-the-retired-rule
 
 groups:
   - orgId: 1
@@ -21,13 +51,21 @@ groups:
         title: QuasarDB node down
         condition: B
         for: 1m
-        noDataState: OK
+        noDataState: KeepLast
         execErrState: Error
+        dashboardUid: qdb-cluster-overview
+        panelId: 10
         labels:
           severity: critical
+          category: availability
         annotations:
           summary: "QuasarDB node {{ $labels.instance }} of cluster {{ $labels.cluster }} is down"
-          description: "qdbd does not answer, the collector cannot read it, or the host stopped reporting. Known during the last day, not up for a minute."
+          description: >-
+            Observed: {{ $values.A.Value }}, where 1 is up. Either qdbd does not answer, or the collector cannot read it,
+            or the host stopped reporting.
+            First check: if "Host not reporting" fires for the same host, start with the host.
+            Otherwise run "systemctl status qdbd qdb-stats-collector" on it: with qdbd running,
+            the journal of qdb-stats-collector says why it cannot read the node.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -38,8 +76,8 @@ groups:
               # A node is known once its agent has tried to scrape the
               # collector, also when the collector never answered.
               expr: >-
-                group by (cluster, instance) (present_over_time(up{job="qdbd"}[1d]))
-                unless on (cluster, instance) (last_over_time(qdb_up[1m]) == 1)
+                max by (cluster, instance) (last_over_time(qdb_up[1m]))
+                or 0 * group by (cluster, instance) (present_over_time(up{job="qdbd"}[1d]))
           - refId: B
             datasourceUid: __expr__
             model:
@@ -47,19 +85,26 @@ groups:
               type: threshold
               expression: A
               conditions:
-                - evaluator: { type: gt, params: [0] }
+                - evaluator: { type: lt, params: [1] }
 
       - uid: qdb-host-not-reporting
         title: Host not reporting
         condition: B
         for: 2m
-        noDataState: OK
+        noDataState: KeepLast
         execErrState: Error
+        dashboardUid: qdb-node
+        panelId: 41
         labels:
           severity: critical
+          category: availability
         annotations:
           summary: "Host {{ $labels.instance }} of cluster {{ $labels.cluster }} stopped reporting"
-          description: "No host metrics for about four minutes from a host that reported during the last day."
+          description: >-
+            Observed: {{ $values.A.Value }}, where 1 is reporting. The host reported during the last day, and now sends no
+            host metrics or its agent cannot read them. The other alerts of this host follow from this one.
+            First check: is the instance running, and can it reach the monitoring server on port 9090?
+            Then run "systemctl status alloy" on it.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -68,8 +113,8 @@ groups:
               refId: A
               instant: true
               expr: >-
-                group by (cluster, instance) (present_over_time(up{job="node"}[1d]))
-                unless on (cluster, instance) (last_over_time(up{job="node"}[2m]) == 1)
+                max by (cluster, instance) (last_over_time(up{job="node"}[2m]))
+                or 0 * group by (cluster, instance) (present_over_time(up{job="node"}[1d]))
           - refId: B
             datasourceUid: __expr__
             model:
@@ -77,19 +122,26 @@ groups:
               type: threshold
               expression: A
               conditions:
-                - evaluator: { type: gt, params: [0] }
+                - evaluator: { type: lt, params: [1] }
 
       - uid: qdb-rest-down
         title: QuasarDB REST API down
         condition: B
         for: 1m
-        noDataState: OK
+        noDataState: KeepLast
         execErrState: Error
+        dashboardUid: qdb-rest-api
+        panelId: 2
         labels:
           severity: critical
+          category: availability
         annotations:
           summary: "The REST API on {{ $labels.instance }} of cluster {{ $labels.cluster }} is down"
-          description: "qdb_rest does not answer its metrics endpoint, or the host stopped reporting."
+          description: >-
+            Observed: {{ $values.A.Value }}, where 1 is up. qdb_rest does not answer its metrics endpoint, or the host
+            stopped reporting.
+            First check: if "Host not reporting" fires for the same host, start with the host.
+            Otherwise run "systemctl status qdb_rest" on it and read the end of its log.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -98,8 +150,8 @@ groups:
               refId: A
               instant: true
               expr: >-
-                group by (cluster, instance) (present_over_time(up{job="qdb_rest"}[1d]))
-                unless on (cluster, instance) (last_over_time(up{job="qdb_rest"}[1m]) == 1)
+                max by (cluster, instance) (last_over_time(up{job="qdb_rest"}[1m]))
+                or 0 * group by (cluster, instance) (present_over_time(up{job="qdb_rest"}[1d]))
           - refId: B
             datasourceUid: __expr__
             model:
@@ -107,19 +159,27 @@ groups:
               type: threshold
               expression: A
               conditions:
-                - evaluator: { type: gt, params: [0] }
+                - evaluator: { type: lt, params: [1] }
 
       - uid: qdb-rest-breaker-open
         title: QuasarDB REST API cannot reach the cluster
         condition: B
         for: 1m
-        noDataState: OK
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 2880
         execErrState: Error
+        dashboardUid: qdb-rest-api
+        panelId: 8
         labels:
           severity: critical
+          category: rest
         annotations:
           summary: "The REST API on {{ $labels.instance }} stopped calling cluster {{ $labels.cluster }}"
-          description: "The circuit breaker of qdb_rest is open: its calls to the cluster keep failing."
+          description: >-
+            Observed: {{ $values.A.Value }}, where 1 is an open circuit breaker. The calls of qdb_rest to the cluster keep
+            failing, so it stopped making them.
+            First check: does "QuasarDB node down" fire for this cluster? If not, read the qdb_rest log for the error
+            of the calls, and test from this host whether the cluster can be reached.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -146,13 +206,21 @@ groups:
         title: QuasarDB sessions nearly exhausted
         condition: B
         for: 5m
-        noDataState: OK
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
         execErrState: Error
+        dashboardUid: qdb-node
+        panelId: 6
         labels:
           severity: warning
+          category: database
         annotations:
           summary: "Node {{ $labels.instance }} of cluster {{ $labels.cluster }} has few free sessions"
-          description: "More than 90% of the sessions of the node are in use. New clients will be refused."
+          description: >-
+            Observed: {{ humanizePercentage $values.A.Value }} of the sessions of the node are in use, more than 90%. At 100%
+            new clients are refused.
+            First check: "Request rate by user" on the Node dashboard shows who is busy. Look for a client that opens
+            sessions and does not close them.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -174,13 +242,20 @@ groups:
         title: QuasarDB requests failing
         condition: B
         for: 5m
-        noDataState: OK
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
         execErrState: Error
+        dashboardUid: qdb-node
+        panelId: 11
         labels:
           severity: warning
+          category: database
         annotations:
           summary: "Node {{ $labels.instance }} of cluster {{ $labels.cluster }} fails more than 5% of its requests"
-          description: "Share of failed requests over five minutes, all users together."
+          description: >-
+            Observed: {{ humanizePercentage $values.A.Value }} of the requests of the last five minutes failed, all users
+            together, the monitoring user included.
+            First check: the qdbd log of this host at the time the failures began, then the log of the clients.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -188,9 +263,12 @@ groups:
             model:
               refId: A
               instant: true
+              # The failure statistic does not exist before the first failure.
+              # Without any request the share is 0.
               expr: >-
-                sum by (cluster, instance) (rate(qdb_requests_failures_count[5m]))
+                sum by (cluster, instance) (rate((1 * qdb_requests_failures_count or 0 * qdb_requests_total_count)[5m:15s]))
                 / (sum by (cluster, instance) (rate(qdb_requests_total_count[5m])) > 0)
+                or 0 * sum by (cluster, instance) (rate(qdb_requests_total_count[5m]))
           - refId: B
             datasourceUid: __expr__
             model:
@@ -200,17 +278,27 @@ groups:
               conditions:
                 - evaluator: { type: gt, params: [0.05] }
 
+      # The statistic never returns to 0 while qdbd runs, so this alert is
+      # evidence of a past failure and does not say that it still goes on.
       - uid: qdb-rocksdb-background-errors
         title: RocksDB background errors
         condition: B
         for: 0s
-        noDataState: OK
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
         execErrState: Error
+        dashboardUid: qdb-node
+        panelId: 8
         labels:
           severity: critical
+          category: database
         annotations:
           summary: "RocksDB on {{ $labels.instance }} of cluster {{ $labels.cluster }} reports background errors"
-          description: "A flush or a compaction failed. The node may have stopped accepting writes. Read the RocksDB log of the host."
+          description: >-
+            Observed: {{ $values.A.Value }}. Any value above 0 means that a flush or a compaction failed since qdbd started;
+            the number is not a count of errors. The node may have stopped accepting writes.
+            First check: the lines of level error in the RocksDB log of this host, and its free disk space.
+            The alert stays until qdbd is restarted. Silence it once the cause is dealt with.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -232,13 +320,21 @@ groups:
         title: RocksDB slows down writes
         condition: B
         for: 2m
-        noDataState: OK
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
         execErrState: Error
+        dashboardUid: qdb-node
+        panelId: 25
         labels:
           severity: warning
+          category: database
         annotations:
           summary: "RocksDB on {{ $labels.instance }} of cluster {{ $labels.cluster }} delays writes"
-          description: "Compaction does not keep up with the writes, so RocksDB limits the write rate."
+          description: >-
+            Observed: writes are limited to {{ humanize1024 $values.A.Value }}B/s. Compaction or the flush of the memtables
+            does not keep up with the writes.
+            First check: "Pending compaction" and "Memtable and SST file size" on the Node dashboard say which of the
+            two is behind, "Disk utilisation" whether the disk is the limit.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -261,13 +357,19 @@ groups:
         title: QuasarDB license expires soon
         condition: B
         for: 1h
-        noDataState: OK
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
         execErrState: Error
+        dashboardUid: qdb-node
+        panelId: 9
         labels:
           severity: warning
+          category: database
         annotations:
           summary: "The license of cluster {{ $labels.cluster }} expires in less than 30 days"
-          description: "Days left on node {{ $labels.instance }}: {{ $values.A.Value }}"
+          description: >-
+            Observed: {{ $values.A.Value }} days left on node {{ $labels.instance }}.
+            First check: ask Quasar for a new license, and install it on every node of the cluster.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -289,13 +391,20 @@ groups:
         title: QuasarDB REST API answers with server errors
         condition: B
         for: 5m
-        noDataState: OK
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
         execErrState: Error
+        dashboardUid: qdb-rest-api
+        panelId: 13
         labels:
           severity: warning
+          category: rest
         annotations:
           summary: "The REST API on {{ $labels.instance }} of cluster {{ $labels.cluster }} answers more than 5% of its requests with a 5xx status"
-          description: "Share of 5xx answers over five minutes."
+          description: >-
+            Observed: {{ humanizePercentage $values.A.Value }} of the answers of the last five minutes had a 5xx status.
+            First check: "Warnings, errors and failed queries" on the REST API dashboard, then whether
+            "QuasarDB calls by outcome" shows that the cluster is the one that fails.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -303,9 +412,12 @@ groups:
             model:
               refId: A
               instant: true
+              # The series of a status code appears with its first answer.
+              # Without any request the share is 0.
               expr: >-
-                sum by (cluster, instance) (rate(qdb_rest_http_request_duration_seconds_count{code=~"5.."}[5m]))
-                / (sum by (cluster, instance) (rate(qdb_rest_http_request_duration_seconds_count[5m])) > 0)
+                rate((sum by (cluster, instance) (qdb_rest_http_request_duration_seconds_count{code=~"5.."}) or 0 * max by (cluster, instance) (up{job="qdb_rest"} == 1))[5m:15s])
+                / (rate((sum by (cluster, instance) (qdb_rest_http_request_duration_seconds_count) or 0 * max by (cluster, instance) (up{job="qdb_rest"} == 1))[5m:15s]) > 0)
+                or 0 * rate((sum by (cluster, instance) (qdb_rest_http_request_duration_seconds_count) or 0 * max by (cluster, instance) (up{job="qdb_rest"} == 1))[5m:15s])
           - refId: B
             datasourceUid: __expr__
             model:
@@ -315,6 +427,87 @@ groups:
               conditions:
                 - evaluator: { type: gt, params: [0.05] }
 
+      # The average and not a percentile: a percentile can be no higher than
+      # the last bucket of the histogram, the average is exact.
+      - uid: qdb-rest-latency-high
+        title: QuasarDB REST API is slow
+        condition: B
+        for: 10m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        dashboardUid: qdb-rest-api
+        panelId: 14
+        labels:
+          severity: warning
+          category: rest
+        annotations:
+          summary: "The REST API on {{ $labels.instance }} of cluster {{ $labels.cluster }} takes more than 5 seconds per request"
+          description: >-
+            Observed: {{ humanizeDuration $values.A.Value }} per request, the average of the last five minutes.
+            First check: "Request latency by route" on the REST API dashboard says which requests are slow, and
+            "QuasarDB call duration" whether the time is spent in the cluster.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              # Without any request the latency is 0.
+              expr: >-
+                sum by (cluster, instance) (rate(qdb_rest_http_request_duration_seconds_sum[5m]))
+                / (sum by (cluster, instance) (rate(qdb_rest_http_request_duration_seconds_count[5m])) > 0)
+                or 0 * sum by (cluster, instance) (rate(qdb_rest_http_request_duration_seconds_count[5m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [5] }
+
+      - uid: qdb-rest-sessions-nearly-exhausted
+        title: QuasarDB REST API sessions nearly exhausted
+        condition: B
+        for: 5m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        dashboardUid: qdb-rest-api
+        panelId: 27
+        labels:
+          severity: warning
+          category: rest
+        annotations:
+          summary: "The REST API on {{ $labels.instance }} of cluster {{ $labels.cluster }} has few free sessions"
+          description: >-
+            Observed: {{ humanizePercentage $values.A.Value }} of the sessions that qdb_rest allows itself are in use, more
+            than 90%. Requests wait or fail once there is none left.
+            First check: "Request latency by route" on the REST API dashboard. Slow requests hold their sessions for
+            longer.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                sum by (cluster, instance) (qdb_rest_budget_sessions{state="in_use"})
+                / (sum by (cluster, instance) (qdb_rest_budget_sessions{state="max"}) > 0)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.9] }
+
+  # The rules about space and inodes look at the same filesystems as the Node
+  # dashboard: writable, with a size, and none of the types that hold no data.
   - orgId: 1
     name: hosts
     folder: QuasarDB alerts
@@ -324,13 +517,21 @@ groups:
         title: Disk space low
         condition: B
         for: 5m
-        noDataState: OK
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
         execErrState: Error
+        dashboardUid: qdb-node
+        panelId: 51
         labels:
           severity: warning
+          category: host
         annotations:
           summary: "{{ $labels.mountpoint }} on {{ $labels.instance }} of cluster {{ $labels.cluster }} has less than 15% free"
-          description: "Free share of the filesystem. On the monitoring server, /var/lib/observability holds all metrics and logs."
+          description: >-
+            Observed: {{ humanizePercentage $values.A.Value }} of the filesystem is free.
+            First check: "Filesystem space available" on the Node dashboard shows how fast it fills up.
+            On the monitoring server, /var/lib/observability holds all metrics and logs: shorten the retention or
+            enlarge the volume.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -340,8 +541,9 @@ groups:
               instant: true
               expr: >-
                 min by (cluster, instance, mountpoint) (
-                node_filesystem_avail_bytes{job="node", fstype!~"tmpfs|ramfs|overlay|squashfs|vfat|devtmpfs"}
-                / node_filesystem_size_bytes{job="node", fstype!~"tmpfs|ramfs|overlay|squashfs|vfat|devtmpfs"})
+                node_filesystem_avail_bytes{job="node", fstype!~"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs"}
+                / (node_filesystem_size_bytes{job="node", fstype!~"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs"} > 0)
+                and node_filesystem_readonly{job="node", fstype!~"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs"} == 0)
           - refId: B
             datasourceUid: __expr__
             model:
@@ -351,17 +553,183 @@ groups:
               conditions:
                 - evaluator: { type: lt, params: [0.15] }
 
+      - uid: qdb-host-disk-space-critical
+        title: Disk almost full
+        condition: B
+        for: 5m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        dashboardUid: qdb-node
+        panelId: 51
+        labels:
+          severity: critical
+          category: host
+        annotations:
+          summary: "{{ $labels.mountpoint }} on {{ $labels.instance }} of cluster {{ $labels.cluster }} has less than 5% free"
+          description: >-
+            Observed: {{ humanizePercentage $values.A.Value }} of the filesystem is free. A database node that runs out of
+            space stops accepting writes.
+            First check: enlarge the volume, or find what can be removed with "du -xh --max-depth=2" on the mount point.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                min by (cluster, instance, mountpoint) (
+                node_filesystem_avail_bytes{job="node", fstype!~"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs"}
+                / (node_filesystem_size_bytes{job="node", fstype!~"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs"} > 0)
+                and node_filesystem_readonly{job="node", fstype!~"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs"} == 0)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [0.05] }
+
+      - uid: qdb-host-disk-fills-up
+        title: Disk fills up within a day
+        condition: B
+        for: 1h
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        dashboardUid: qdb-node
+        panelId: 52
+        labels:
+          severity: warning
+          category: host
+        annotations:
+          summary: "{{ $labels.mountpoint }} on {{ $labels.instance }} of cluster {{ $labels.cluster }} will be full within a day"
+          description: >-
+            Observed: {{ $values.A.Value }}, where 1 means less than 40% free and, at the pace of the last six hours, nothing
+            left in 24 hours.
+            First check: "Filesystem space available" on the Node dashboard. Is the growth a load that will end, or
+            does the volume have to grow?
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 21600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                max by (cluster, instance, mountpoint) (
+                (predict_linear(node_filesystem_avail_bytes{job="node", fstype!~"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs"}[6h], 86400) < bool 0)
+                * (node_filesystem_avail_bytes{job="node", fstype!~"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs"}
+                / (node_filesystem_size_bytes{job="node", fstype!~"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs"} > 0) < bool 0.4)
+                and node_filesystem_readonly{job="node", fstype!~"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs"} == 0)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+      # A filesystem without a fixed number of inodes, such as vfat, reports 0.
+      - uid: qdb-host-inodes-low
+        title: Inodes low
+        condition: B
+        for: 5m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: warning
+          category: host
+        annotations:
+          summary: "{{ $labels.mountpoint }} on {{ $labels.instance }} of cluster {{ $labels.cluster }} has less than 10% of its inodes free"
+          description: >-
+            Observed: {{ humanizePercentage $values.A.Value }} of the inodes are free. Without a free inode no file can be
+            created, however much space is left.
+            First check: "du -x --inodes --max-depth=2" on the mount point shows which directory holds the files.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                min by (cluster, instance, mountpoint) (
+                node_filesystem_files_free{job="node", fstype!~"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs"}
+                / (node_filesystem_files{job="node", fstype!~"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs"} > 0)
+                and node_filesystem_readonly{job="node", fstype!~"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs"} == 0)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [0.1] }
+
+      # Only a filesystem that was writable at some time during the last day:
+      # one that is mounted read-only on purpose never matches.
+      - uid: qdb-host-filesystem-read-only
+        title: Filesystem became read-only
+        condition: B
+        for: 2m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: critical
+          category: host
+        annotations:
+          summary: "{{ $labels.mountpoint }} on {{ $labels.instance }} of cluster {{ $labels.cluster }} became read-only"
+          description: >-
+            Observed: {{ $values.A.Value }}, where 1 is read-only. The filesystem was writable during the last day. The kernel
+            does this after an I/O error.
+            First check: "journalctl -k" on the host for errors of the disk or the filesystem.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                max by (cluster, instance, mountpoint) (
+                node_filesystem_readonly{job="node", fstype!~"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs"}
+                and min_over_time(node_filesystem_readonly{job="node", fstype!~"tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|autofs"}[1d]) == 0)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+      # Time spent waiting for the disk (iowait) or taken by the hypervisor
+      # (steal) is no work of the CPU.
       - uid: qdb-host-cpu-high
         title: CPU usage high
         condition: B
         for: 5m
-        noDataState: OK
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
         execErrState: Error
+        dashboardUid: qdb-node
+        panelId: 47
         labels:
           severity: warning
+          category: host
         annotations:
           summary: "{{ $labels.instance }} of cluster {{ $labels.cluster }} uses more than 90% of its CPU"
-          description: "Average over all cores for five minutes."
+          description: >-
+            Observed: {{ humanizePercentage $values.A.Value }}, the average over all cores for five minutes, without the time
+            spent waiting for the disk.
+            First check: "Request rate by user" on the Node dashboard, and "top" on the host if the requests do not
+            explain it.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -369,7 +737,9 @@ groups:
             model:
               refId: A
               instant: true
-              expr: 1 - avg by (cluster, instance) (rate(node_cpu_seconds_total{job="node", mode="idle"}[5m]))
+              expr: >-
+                1 - avg by (cluster, instance) (
+                sum by (cluster, instance, cpu) (rate(node_cpu_seconds_total{job="node", mode=~"idle|iowait|steal"}[5m])))
           - refId: B
             datasourceUid: __expr__
             model:
@@ -383,13 +753,21 @@ groups:
         title: Memory low
         condition: B
         for: 5m
-        noDataState: OK
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
         execErrState: Error
+        dashboardUid: qdb-node
+        panelId: 49
         labels:
           severity: warning
+          category: host
         annotations:
           summary: "{{ $labels.instance }} of cluster {{ $labels.cluster }} has less than 10% of its memory available"
-          description: "Available share of the memory of the host."
+          description: >-
+            Observed: {{ humanizePercentage $values.A.Value }} of the memory of the host is available. The page cache counts
+            as available.
+            First check: "ps aux --sort=-rss" on the host. If it is qdbd, compare the size of its cache in qdbd.conf
+            with the memory of the host.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -407,6 +785,84 @@ groups:
               conditions:
                 - evaluator: { type: lt, params: [0.1] }
 
+      # The length of the queue and not the utilisation: a disk that serves
+      # many requests at once can be busy all the time and still keep up.
+      - uid: qdb-host-disk-saturated
+        title: Disk saturated
+        condition: B
+        for: 30m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        dashboardUid: qdb-node
+        panelId: 54
+        labels:
+          severity: warning
+          category: host
+        annotations:
+          summary: "Disk {{ $labels.device }} on {{ $labels.instance }} of cluster {{ $labels.cluster }} does not keep up"
+          description: >-
+            Observed: {{ humanize $values.A.Value }} requests waiting or in progress, the average of five minutes. More than
+            10 for half an hour.
+            First check: "Disk throughput" on the Node dashboard against the limits of the volume and of the instance
+            type.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                max by (cluster, instance, device) (
+                rate(node_disk_io_time_weighted_seconds_total{job="node", device!~"loop.*|ram.*|zram.*|sr.*"}[5m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [10] }
+
+      # Only the parts that the rules above read. Others fail on every host
+      # that lacks the hardware they look for.
+      - uid: qdb-host-metrics-incomplete
+        title: Host metrics incomplete
+        condition: B
+        for: 5m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: warning
+          category: monitoring
+        annotations:
+          summary: "Host {{ $labels.instance }} of cluster {{ $labels.cluster }} does not report its {{ $labels.collector }} metrics"
+          description: >-
+            Observed: {{ $values.A.Value }}, where 1 is success. The alerts that need these metrics keep their last state and
+            cannot fire.
+            First check: the journal of the alloy service on this host names the error.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                min by (cluster, instance, collector) (
+                node_scrape_collector_success{job="node", collector=~"cpu|diskstats|filesystem|meminfo"})
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+
+  # A window of 15 minutes keeps errors that follow each other in one alert.
   - orgId: 1
     name: logs
     folder: QuasarDB alerts
@@ -418,20 +874,25 @@ groups:
         for: 0s
         noDataState: OK
         execErrState: Error
+        dashboardUid: qdb-logs
+        panelId: 13
         labels:
           severity: warning
+          category: log
         annotations:
           summary: "qdbd on {{ $labels.host }} of cluster {{ $labels.cluster }} logged errors"
-          description: "Lines of level error or above in the qdbd log during the last five minutes."
+          description: >-
+            Observed: {{ $values.A.Value }} lines of level error or above in the qdbd log during the last 15 minutes.
+            First check: read them under "Warnings and errors" on the Logs dashboard, with this host selected.
         data:
           - refId: A
             datasourceUid: loki
             queryType: instant
-            relativeTimeRange: { from: 300, to: 0 }
+            relativeTimeRange: { from: 900, to: 0 }
             model:
               refId: A
               queryType: instant
-              expr: sum by (cluster, host) (count_over_time({source="qdbd", level=~"error|critical"}[5m]))
+              expr: sum by (cluster, host) (count_over_time({source="qdbd", level=~"error|critical"}[15m]))
           - refId: B
             datasourceUid: __expr__
             model:
@@ -447,20 +908,283 @@ groups:
         for: 0s
         noDataState: OK
         execErrState: Error
+        dashboardUid: qdb-logs
+        panelId: 13
         labels:
           severity: warning
+          category: log
         annotations:
           summary: "RocksDB on {{ $labels.host }} of cluster {{ $labels.cluster }} logged errors"
-          description: "Lines of level error or above in the RocksDB log during the last ten minutes."
+          description: >-
+            Observed: {{ $values.A.Value }} lines of level error or above in the RocksDB log during the last 15 minutes.
+            First check: read them under "Warnings and errors" on the Logs dashboard, with this host and the source
+            rocksdb selected. An error of a flush or a compaction can stop the writes of the node.
         data:
           - refId: A
             datasourceUid: loki
             queryType: instant
-            relativeTimeRange: { from: 600, to: 0 }
+            relativeTimeRange: { from: 900, to: 0 }
             model:
               refId: A
               queryType: instant
-              expr: sum by (cluster, host) (count_over_time({source="rocksdb", level=~"error|critical"}[10m]))
+              expr: sum by (cluster, host) (count_over_time({source="rocksdb", level=~"error|critical"}[15m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+  # The monitoring itself. When the whole server is gone, none of these can
+  # fire: that needs a check from outside.
+  - orgId: 1
+    name: monitoring
+    folder: QuasarDB alerts
+    interval: 1m
+    rules:
+      - uid: qdb-monitoring-service-down
+        title: Monitoring service down
+        condition: B
+        for: 2m
+        noDataState: KeepLast
+        execErrState: Error
+        labels:
+          severity: critical
+          category: monitoring
+        annotations:
+          summary: "{{ $labels.job }} on the monitoring server {{ $labels.instance }} is down"
+          description: >-
+            Observed: {{ $values.A.Value }}, where 1 is up.
+            First check: "systemctl status" of the service on the monitoring server, and the free space of
+            /var/lib/observability.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                max by (cluster, instance, job) (last_over_time(up{job=~"prometheus|loki|grafana"}[2m]))
+                or 0 * group by (cluster, instance, job) (present_over_time(up{job=~"prometheus|loki|grafana"}[1d]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+
+      # The time in "for" is longer than the window, so what goes wrong while
+      # the server starts does not fire.
+      - uid: qdb-alert-evaluation-failing
+        title: Alert rules are not evaluated
+        condition: B
+        for: 10m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: critical
+          category: monitoring
+        annotations:
+          summary: "Grafana on {{ $labels.instance }} fails to evaluate alert rules"
+          description: >-
+            Observed: {{ humanize $values.A.Value }} evaluations failed or were skipped during the last five minutes. An alert
+            may be missing.
+            First check: the rules in state Error under Alerting in Grafana, and the journal of grafana-server.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                increase((sum by (cluster, instance) ({__name__=~"grafana_alerting_rule_evaluation_failures_total|grafana_alerting_schedule_rule_evaluations_missed_total", job="grafana"})
+                or 0 * max by (cluster, instance) (up{job="grafana"} == 1))[5m:30s])
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+      # It takes the same way out as the notification that failed, so it may
+      # be seen in Grafana only.
+      - uid: qdb-notifications-failing
+        title: Alert notifications fail
+        condition: B
+        for: 0s
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: critical
+          category: monitoring
+        annotations:
+          summary: "Grafana on {{ $labels.instance }} cannot deliver alert notifications"
+          description: >-
+            Observed: {{ humanize $values.A.Value }} notifications failed during the last 15 minutes.
+            First check: the journal of grafana-server names the error of SNS. Then the topic, and the permission
+            sns:Publish of the instance role.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 900, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                increase((sum by (cluster, instance) (grafana_alerting_notifications_failed_total{job="grafana"})
+                or 0 * max by (cluster, instance) (up{job="grafana"} == 1))[15m:30s])
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+      - uid: qdb-loki-push-errors
+        title: Loki does not accept logs
+        condition: B
+        for: 5m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: critical
+          category: monitoring
+        annotations:
+          summary: "Loki on {{ $labels.instance }} answers log pushes with server errors"
+          description: >-
+            Observed: {{ humanize $values.A.Value }} pushes failed during the last five minutes. The nodes try again, so the
+            logs are late and not lost, for as long as the log files are there.
+            First check: the journal of loki on the monitoring server, and the free space of /var/lib/observability.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                increase((sum by (cluster, instance) (loki_request_duration_seconds_count{job="loki", route="loki_api_v1_push", status_code=~"5.."})
+                or 0 * max by (cluster, instance) (up{job="loki"} == 1))[5m:30s])
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+      # The rules below read the metrics that Alloy reports about itself, on
+      # the nodes and on the monitoring server.
+      - uid: qdb-metrics-push-failing
+        title: Metrics are lost on the way to the server
+        condition: B
+        for: 5m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: warning
+          category: monitoring
+        annotations:
+          summary: "Host {{ $labels.instance }} of cluster {{ $labels.cluster }} loses metrics"
+          description: >-
+            Observed: {{ humanize $values.A.Value }} samples lost during the last five minutes: Prometheus refused them, or
+            Alloy dropped them before it sent them.
+            First check: the journal of the alloy service on this host quotes the answer of Prometheus.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                increase((sum by (cluster, instance) ({__name__=~"prometheus_remote_storage_samples_failed_total|prometheus_remote_storage_samples_dropped_total", job="alloy"})
+                or 0 * max by (cluster, instance) (up{job="alloy"} == 1))[5m:30s])
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+      - uid: qdb-logs-push-failing
+        title: Logs are lost on the way to the server
+        condition: B
+        for: 5m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: warning
+          category: monitoring
+        annotations:
+          summary: "Host {{ $labels.instance }} of cluster {{ $labels.cluster }} loses log lines"
+          description: >-
+            Observed: {{ humanize $values.A.Value }} log lines dropped during the last five minutes, because Loki refused them.
+            First check: the journal of the alloy service on this host quotes the answer of Loki. Lines older than a
+            week are refused, which is normal for a while after an old log file is followed for the first time.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                increase((sum by (cluster, instance) (loki_write_dropped_entries_total{job="alloy"})
+                or 0 * max by (cluster, instance) (up{job="alloy"} == 1))[5m:30s])
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+      - uid: qdb-alloy-unhealthy
+        title: Alloy component unhealthy
+        condition: B
+        for: 10m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: warning
+          category: monitoring
+        annotations:
+          summary: "Alloy on {{ $labels.instance }} of cluster {{ $labels.cluster }} has a part that does not work"
+          description: >-
+            Observed: {{ $values.A.Value }} components are unhealthy or have exited, so some metrics or logs of this host may
+            be missing.
+            First check: the journal of the alloy service on this host names the component.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                sum by (cluster, instance) (alloy_component_controller_running_components{job="alloy", health_type=~"unhealthy|exited"})
+                or 0 * sum by (cluster, instance) (alloy_component_controller_running_components{job="alloy"})
           - refId: B
             datasourceUid: __expr__
             model:
