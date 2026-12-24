@@ -22,6 +22,7 @@ NOTIFICATIONS=/etc/grafana/provisioning/alerting/notifications.yaml
 # grafana.ini reads the admin password of a new database from this file.
 PASSWORD_FILE=$RUN/grafana-admin-password
 ADMIN_USER='admin'
+MAX_RETENTION_DAYS=3650
 
 warn() {
   echo "server-configure: $*" >&2
@@ -34,18 +35,24 @@ die() {
 
 # setting NAME DEFAULT
 # The value of the last NAME=value line. The file is read and never sourced,
-# so a value cannot run code.
+# so a value cannot run code. A file that cannot be read is an error, and
+# not the default.
 setting() {
-  v=$(sed -n "s/^$1=//p" "$SETTINGS" | tail -n 1)
+  v=$(awk -v name="$1=" 'index($0, name) == 1 { v = substr($0, length(name) + 1) } END { print v }' "$SETTINGS") ||
+    die "cannot read $SETTINGS"
   printf '%s' "${v:-$2}"
 }
 
-# days NAME DEFAULT
+# days NAME
+# Has no default: a guess that is too low deletes data. The deployment always
+# sets a value and allows the same range.
 days() {
-  d=$(setting "$1" "$2")
+  d=$(setting "$1" '') || exit 1
   case "$d" in
-    '' | *[!0-9]* | 0*) die "$1 must be a whole number of days, 1 or more" ;;
+    '' | *[!0-9]* | 0* | ?????*) d=0 ;;
   esac
+  [ "$d" -ge 1 ] && [ "$d" -le "$MAX_RETENTION_DAYS" ] ||
+    die "$1 must be a whole number of days from 1 to $MAX_RETENTION_DAYS"
   printf '%s' "$d"
 }
 
@@ -69,8 +76,8 @@ data_directory() {
 }
 
 configure_storage() {
-  metrics_days=$(days QDB_OBS_METRICS_RETENTION_DAYS 30)
-  logs_days=$(days QDB_OBS_LOGS_RETENTION_DAYS 30)
+  metrics_days=$(days QDB_OBS_METRICS_RETENTION_DAYS)
+  logs_days=$(days QDB_OBS_LOGS_RETENTION_DAYS)
 
   # Takes the space of a volume that was enlarged. Does nothing otherwise.
   xfs_growfs "$DATA" >/dev/null 2>&1 || warn "could not grow the filesystem on $DATA"
