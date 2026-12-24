@@ -107,43 +107,85 @@ secrets_manager() {
   AWS_MAX_ATTEMPTS=1 aws secretsmanager "$@" --cli-connect-timeout 5 --cli-read-timeout 10
 }
 
+# reason_of_failure FILE
+# Names what went wrong in the error output of the AWS CLI. The journal goes
+# to Loki, where everybody who may push can read it, so the output itself is
+# never logged.
+reason_of_failure() {
+  code=$(sed -n 's/.*An error occurred (\([A-Za-z0-9.]*\)).*/\1/p' "$1" | head -n 1)
+  if [ -n "$code" ]; then
+    echo "$code"
+  elif grep -qi 'credentials' "$1"; then
+    echo "no credentials of the instance role"
+  elif grep -qi -e 'could not connect' -e 'timeout' -e 'timed out' "$1"; then
+    echo "no connection to Secrets Manager"
+  else
+    echo "unknown error; run the command by hand to see it"
+  fi
+}
+
 # read_secret SECRET_ID
 # Prints the secret value. Exit status 1 means the secret has no value yet,
-# and 2 means the call failed for another reason.
+# and 2 means the call failed for another reason. A secret that does not
+# exist gives the same error code as one without a value, and only the text
+# tells them apart.
 read_secret() {
-  if out=$(secrets_manager get-secret-value --region "$(region_of "$1")" --secret-id "$1" \
-    --query SecretString --output text 2>&1); then
-    printf '%s' "$out"
-    return 0
-  fi
-  case "$out" in
-    *ResourceNotFoundException*) return 1 ;;
-    *)
-      warn "$(printf '%s' "$out" | tr '\n' ' ')"
-      return 2
-      ;;
-  esac
-}
-
-new_password() {
-  head -c 24 /dev/urandom | base64 | tr '+/' '-_'
-}
-
-# write_secret SECRET_ID PASSWORD
-# The value goes through a file, so that it is not on a command line.
-write_secret() {
-  f=$RUN/secret-value
-  (umask 077 && printf '{"username":"%s","password":"%s"}' "$ADMIN_USER" "$2" >"$f")
+  e=$RUN/aws-error
   rc=0
-  secrets_manager put-secret-value --region "$(region_of "$1")" --secret-id "$1" \
-    --secret-string "file://$f" >/dev/null || rc=$?
-  rm -f "$f"
+  out=$(umask 077 && secrets_manager get-secret-value --region "$(region_of "$1")" --secret-id "$1" \
+    --query SecretString --output text 2>"$e") || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    printf '%s' "$out"
+  elif grep -q 'ResourceNotFoundException.*secret value' "$e"; then
+    rc=1
+  else
+    warn "cannot read the secret: $(reason_of_failure "$e")"
+    rc=2
+  fi
+  rm -f "$e"
+  return "$rc"
+}
+
+# 24 random bytes are 32 characters. A shorter result means that a command
+# of the pipeline failed.
+new_password() {
+  n=$(head -c 24 /dev/urandom | base64 | tr '+/' '-_')
+  case "$n" in
+    *[!A-Za-z0-9_-]*) n='' ;;
+  esac
+  if [ "${#n}" -ne 32 ]; then
+    warn "cannot generate a password"
+    return 1
+  fi
+  printf '%s' "$n"
+}
+
+# write_first_value SECRET_ID PASSWORD
+# The value goes through a file, so that it is not on a command line. The
+# version id is the same for every writer of this secret, and Secrets Manager
+# refuses a second value under one id: of two servers that start at the same
+# time only one can write.
+write_first_value() {
+  f=$RUN/secret-value
+  e=$RUN/aws-error
+  token=$(printf '%s' "$1" | sha256sum | cut -c 1-64)
+  rc=0
+  (
+    umask 077
+    printf '{"username":"%s","password":"%s"}' "$ADMIN_USER" "$2" >"$f" &&
+      secrets_manager put-secret-value --region "$(region_of "$1")" --secret-id "$1" \
+        --client-request-token "$token" --secret-string "file://$f" >/dev/null 2>"$e"
+  ) || rc=$?
+  [ "$rc" -eq 0 ] || warn "cannot write the secret: $(reason_of_failure "$e")"
+  rm -f "$f" "$e"
   return "$rc"
 }
 
 # password_in SECRET_VALUE
 # The value must have the form {"username": ..., "password": "..."}. Any
 # other value is refused, so that a slip in it never becomes the password.
+# Refused as well is a password that Grafana would refuse or change: it wants
+# 4 bytes, reads one line, and trims the password file.
 password_in() {
   printf '%s' "$1" | python3 -c '
 import json, sys
@@ -152,25 +194,30 @@ try:
 except ValueError:
     value = None
 password = value.get("password") if isinstance(value, dict) else None
-if not isinstance(password, str) or not password:
+if not isinstance(password, str):
     sys.exit("server-configure: the secret must hold a JSON object with a text \"password\"")
+if len(password) < 4 or not password.isprintable() or password != password.strip():
+    sys.exit("server-configure: the password in the secret must have 4 characters or more,"
+             " no control characters, and no space at either end")
 sys.stdout.write(password)
 '
 }
 
 # try_admin_password SECRET_ID
-# Prints the password, which it creates when the secret is empty.
+# Prints the password, which it creates when the secret is empty. What counts
+# is always the value that is read back and never the one that was written:
+# another server can have been first.
 try_admin_password() {
   rc=0
   v=$(read_secret "$1") || rc=$?
-  case "$rc" in
-    0) password_in "$v" ;;
-    1)
-      p=$(new_password)
-      write_secret "$1" "$p" && printf '%s' "$p"
-      ;;
-    *) return 1 ;;
-  esac
+  if [ "$rc" -eq 1 ]; then
+    p=$(new_password) || return 1
+    write_first_value "$1" "$p" || true
+    rc=0
+    v=$(read_secret "$1") || rc=$?
+  fi
+  [ "$rc" -eq 0 ] || return 1
+  password_in "$v"
 }
 
 # admin_password SECRET_ID SECONDS
