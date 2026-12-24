@@ -959,8 +959,9 @@ The data volume is attached as `/dev/sdf` by both. The image formats it only
 when it is blank and no filesystem carries the label `qdb-obs-data`, mounts
 it by that label, and refuses a volume on which it recognizes anything else,
 as well as a second volume with the same label. Blank means no known
-signature and zeros in the first 64 MiB. Raw data beyond that looks blank to
-it, so only ever attach the new volume that the deployment creates.
+signature: a new encrypted volume does not read as zeros, so raw data
+without a signature looks blank to it. Only ever attach the new volume that
+the deployment creates.
 
 Where the two differ is listed at the top of
 `cloudformation/monitoring-server.yaml` and explained there or at its
