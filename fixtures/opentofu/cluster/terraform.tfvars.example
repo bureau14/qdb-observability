@@ -1,4 +1,8 @@
 # Copy to terraform.tfvars, which git ignores, and fill in your own values.
+# The placeholders below are rejected.
+#
+# WARNING: once the cluster runs, a change of most of these values replaces
+# its nodes and destroys their data.
 
 region    = "us-east-1"
 name      = "qdb-fixture"
