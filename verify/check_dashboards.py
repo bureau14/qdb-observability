@@ -237,6 +237,8 @@ class Variable(NamedTuple):
     plain     one value inside a quoted string
     regex     one value of a multi-value variable
     group     several values as (a|b)
+
+    A variable with an error still has a value when it has an "All" value.
     """
 
     values: Tuple[str, ...] = ()
@@ -309,7 +311,7 @@ def substitute(text: str, env: Env, keep: Tuple[str, ...] = ()) -> str:
             return m[0]
         if name not in env:
             raise CheckError(f"variable ${name} is not defined")
-        if env[name].error:
+        if not env[name].values:
             raise CheckError(f"variable ${name}: {env[name].error}")
         if m["path"]:
             raise CheckError(f"variable field not supported: {m[0]}")
@@ -524,10 +526,12 @@ def custom_options(v: Dict[str, Any]) -> List[str]:
 def chosen(values: List[str], v: Dict[str, Any]) -> Variable:
     """Everything that was found if the variable can hold it, else the first."""
     several = bool(v.get("multi") or v.get("includeAll"))
+    error = "" if values else "its query returned no value"
     if v.get("includeAll") and v.get("allValue"):
-        return Variable((v["allValue"],), "verbatim")
-    if not values:
-        return Variable(error="its query returned no value")
+        # The panels work with this value also when the dropdown is broken.
+        return Variable((v["allValue"],), "verbatim", error)
+    if error:
+        return Variable(error=error)
     return Variable(tuple(values), "group") if several else Variable((values[0],), "plain")
 
 
@@ -574,9 +578,11 @@ def resolve_variable(
             return resolve_source(v, sources)
         return Variable(error=f"variable type not supported: {kind}")
     except CheckError as e:
-        # With an "All" value of its own, the panels do not need the query.
-        fallback = chosen([], v)
-        return fallback if fallback.values else Variable(error=str(e))
+        return chosen([], v)._replace(error=str(e))
+
+
+def variable_definitions(dashboard: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return (dashboard.get("templating") or {}).get("list") or []
 
 
 def resolve_variables(
@@ -587,7 +593,7 @@ def resolve_variables(
     t: TimeRange,
 ) -> Env:
     env: Env = {}
-    for v in (dashboard.get("templating") or {}).get("list") or []:
+    for v in variable_definitions(dashboard):
         name = v["name"]
         env[name] = (
             Variable((overrides[name],), "verbatim")
@@ -832,31 +838,38 @@ def check_panel(
         return panel_result(title, kind, ERROR, str(e))
 
 
-def describe_variable(v: Variable) -> str:
-    return f"ERROR {v.error}" if v.error else ", ".join(v.values)
+def fetch_dashboard(request: Request, uid: str) -> Dict[str, Any]:
+    try:
+        d = request(f"/api/dashboards/uid/{uid}")["dashboard"]
+    except CheckError as e:
+        raise CheckError(f"dashboard {uid}: {e}")
+    if "elements" in d or "rows" in d:
+        raise CheckError(f"dashboard {uid}: its model is not supported, only the classic one is")
+    return d
+
+
+def refuse_unknown_overrides(overrides: Dict[str, str], dashboards: List[Dict[str, Any]]) -> None:
+    known = {v["name"] for d in dashboards for v in variable_definitions(d)}
+    unknown = sorted(set(overrides) - known)
+    if dashboards and unknown:
+        raise CheckError(f"--set: no dashboard has a variable {', '.join(unknown)}")
 
 
 def check_dashboard(
     request: Request,
     sources: List[Source],
-    found: Dict[str, Any],
+    d: Dict[str, Any],
     overrides: Dict[str, str],
     t: TimeRange,
 ) -> Dict[str, Any]:
-    header = {"dashboard": found["title"], "uid": found["uid"]}
-    try:
-        d = request(f"/api/dashboards/uid/{found['uid']}")["dashboard"]
-        if "elements" in d or "rows" in d:
-            raise CheckError("this dashboard model is not supported, only the classic one is")
-    except CheckError as e:
-        failure = panel_result("(dashboard)", "dashboard", ERROR, str(e))
-        return {**header, "variables": {}, "panels": [failure]}
     env = resolve_variables(request, sources, d, overrides, t)
     walked = list(walk_panels(d.get("panels") or []))
     panels = [p for p, _ in walked]
     return {
-        **header,
-        "variables": {name: describe_variable(v) for name, v in env.items()},
+        "dashboard": d["title"],
+        "uid": d["uid"],
+        "variables": {name: ", ".join(v.values) for name, v in env.items()},
+        "variable_errors": {name: v.error for name, v in env.items() if v.error},
         "panels": [
             check_panel(request, sources, p, panels, scope, t)
             for p, repeats in walked
@@ -870,13 +883,19 @@ def count_statuses(panels: List[Dict[str, Any]]) -> Dict[str, int]:
     return {"checked": len(panels) - counts[SKIPPED], **counts}
 
 
+def is_ok(d: Dict[str, Any]) -> bool:
+    """A dashboard without a single passing panel is not ok."""
+    c = count_statuses(d["panels"])
+    return c[PASS] > 0 and c["checked"] == c[PASS] and not d["variable_errors"]
+
+
 def build_report(folder: str, dashboards: List[Dict[str, Any]]) -> Dict[str, Any]:
     total = count_statuses([p for d in dashboards for p in d["panels"]])
     return {
         "folder": folder,
         "dashboards": [{**d, "summary": count_statuses(d["panels"])} for d in dashboards],
         "total": {"dashboards": len(dashboards), **total},
-        "ok": total["checked"] > 0 and total["checked"] == total[PASS],
+        "ok": bool(dashboards) and all(is_ok(d) for d in dashboards),
     }
 
 
@@ -900,6 +919,7 @@ def format_dashboard(d: Dict[str, Any]) -> List[str]:
     title = d["dashboard"]
     return [
         *(f"{'VARIABLE':<8} {title} | ${name} = {v}" for name, v in d["variables"].items()),
+        *(f"{ERROR:<8} {title} | ${name} | {e}" for name, e in d["variable_errors"].items()),
         *(format_panel(title, p) for p in d["panels"]),
         f"{'SUMMARY':<8} {title}: {format_counts(d['summary'])}",
         "",
@@ -1015,11 +1035,12 @@ def last_minutes(n: int) -> TimeRange:
 def run_check(a: argparse.Namespace) -> Dict[str, Any]:
     request = connect(a.grafana, a.user, read_password(a.password_file))
     wait_for_grafana(a.grafana, a.wait)
-    found = find_dashboards(request, a.folder)
+    served = [fetch_dashboard(request, d["uid"]) for d in find_dashboards(request, a.folder)]
+    overrides = dict(a.overrides)
+    refuse_unknown_overrides(overrides, served)
     sources = request("/api/datasources")
     t = last_minutes(a.range_minutes)
-    dashboards = [check_dashboard(request, sources, d, dict(a.overrides), t) for d in found]
-    return build_report(a.folder, dashboards)
+    return build_report(a.folder, [check_dashboard(request, sources, d, overrides, t) for d in served])
 
 
 def main(argv: List[str]) -> int:
