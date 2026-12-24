@@ -777,30 +777,74 @@ new image. A rule that is removed must also be named under `deleteRules` in
 
 ## Check a deployment
 
+Run the checks from the root of the repository, at the commit that the image
+was built from: the first one expects the dashboards and alert rules of the
+files next to it. The password goes into a file that only you can read
+(`mktemp` creates it with mode 600) and that is removed afterwards:
+
 ```
-export GRAFANA_PASSWORD="$(aws secretsmanager get-secret-value \
+password_file="$(mktemp)"
+aws secretsmanager get-secret-value \
   --query SecretString --output text --secret-id <admin secret ARN> |
-  python3 -c 'import json, sys; print(json.load(sys.stdin)["password"])')"
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["password"])' \
+  > "$password_file"
 python3 verify/check_server.py --grafana http://<address>:3000 \
-  --expect-sns --expect-qdbd-nodes 2 --expect-rest
-python3 verify/check_dashboards.py --grafana http://<address>:3000
+  --password-file "$password_file" --expect-qdbd-nodes 2
+python3 verify/check_dashboards.py --grafana http://<address>:3000 \
+  --password-file "$password_file"
+rm -f "$password_file"
 ```
 
-The first checks that Grafana, its datasources, dashboards, alert rules and
-the expected metrics and logs are there, that the logs can be queried by
-host and source, and that each log line kept its own time. The second runs
-every query of every dashboard panel, through Grafana, and reports the
-panels that return no data.
+Each of the two has its own exit status: 0 when everything passed, 1 when a
+check failed, 2 when the checks could not run, for example because Grafana
+does not answer. A script has to look at both.
 
-Both exit with 0 only when everything passed. The second takes the
-dashboards' default selection: the first QuasarDB cluster and its first
-host. `--set host=NAME` checks the Node dashboard for another host.
+`check_server.py` checks Grafana, its datasources, that every dashboard and
+alert rule of the repository is there and evaluates, and that the server's
+own metrics and logs arrive. What else it expects depends on the deployment:
 
-Four panels list only warnings and errors, and a cluster that logged none
-in the last hour leaves them empty, which the second check reports as a
-failure: "QuasarDB errors and warnings" on the overview, "Warnings and
-errors" and "Hosts and sources with the most warnings and errors" on Logs,
-and "Warnings, errors and failed queries" on REST API.
+| Option                  | Checks in addition                                                         |
+| ----------------------- | -------------------------------------------------------------------------- |
+| `--expect-sns`          | Alerts are routed to an SNS topic. It sends no message                     |
+| `--expect-qdbd-nodes N` | Exactly N nodes report statistics, host metrics and logs                   |
+| `--expect-rest`         | A `qdb_rest` host reports metrics and logs, and has answered a request     |
+| `--expect-cluster NAME` | Nothing more: nodes, REST hosts and logs of other clusters no longer count |
+
+Metrics must be at most a minute old, two for the server itself, and every
+expected host must have logged in the last 15 minutes.
+
+The check of log times compares the newest 20 lines of each QuasarDB source
+with the times that Loki holds for them. It does not prove that every line
+of every host kept its time: up to a quarter of the lines may carry no time
+that the script understands. For the RocksDB log, which names no time zone,
+it does not notice a time that is off by a whole number of quarter hours.
+
+`check_dashboards.py` runs the queries of every dashboard panel through
+Grafana, over the last hour. A panel passes when every query it shows
+returns data. A variable whose values cannot be read is a failure too. Four
+panels list only warnings, errors and failed queries, and may be empty,
+which is reported as `EMPTY`: "QuasarDB errors and warnings" on the
+overview, "Warnings and errors" and "Hosts and sources with the most
+warnings and errors" on Logs, and "Warnings, errors and failed queries" on
+REST API.
+
+All other panels need data, so some deployments fail this check although
+nothing is broken:
+
+- Without a `qdb_rest` host, the REST API dashboard fails. With one, it
+  needs requests and queries during the last hour.
+- The QuasarDB part of the Node dashboard fails for a host without `qdbd`.
+
+Each dashboard is checked with one selection: the overview with the first
+cluster by name, Node and Logs with the cluster that has the most QuasarDB
+nodes, REST API with the first cluster that has a `qdb_rest` host. Node
+takes the first host of its cluster, the other two all hosts.
+`--set NAME=VALUE` sets a variable on every dashboard that has it, for
+example `--set cluster=NAME --set host=NAME` for another host on Node.
+
+Both wait 30 seconds for Grafana to answer, or as long as `--wait SECONDS`
+says. On a new server Grafana answers before every rule was evaluated and
+before the first metrics and logs are in: give it a few minutes more.
 
 ## Decisions
 
