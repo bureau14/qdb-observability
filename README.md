@@ -28,6 +28,18 @@ This is a prototype. It runs on Debian 13 and has been tested with QuasarDB
 Every node pushes. The server knows no node, opens no connection to a node
 and holds no QuasarDB credential.
 
+## What is in this repository
+
+| Path                                    | What it is                                                              |
+| --------------------------------------- | ----------------------------------------------------------------------- |
+| `packer/monitoring-server/`             | The image of the monitoring server                                      |
+| `node/`                                 | The node component: what a QuasarDB image installs to become observable |
+| `terraform/modules/monitoring-server/`  | Deployment of the server as a Terraform / OpenTofu module               |
+| `terraform/examples/monitoring-server/` | A small root that calls the module                                      |
+| `cloudformation/`                       | The same deployment as a CloudFormation template                        |
+| `verify/`                               | Checks to run against a deployed server                                 |
+| `fixtures/`                             | Test fixtures: example QuasarDB images and their deployment             |
+
 ## Requirements
 
 - Packer, OpenTofu or Terraform 1.6 or newer with the AWS provider 6.10 or
@@ -845,6 +857,148 @@ example `--set cluster=NAME --set host=NAME` for another host on Node.
 Both wait 30 seconds for Grafana to answer, or as long as `--wait SECONDS`
 says. On a new server Grafana answers before every rule was evaluated and
 before the first metrics and logs are in: give it a few minutes more.
+
+## Test fixtures
+
+`fixtures/` holds what was used to test the above. These are examples, not
+supported images: they are built plainly, without hardening, and they are
+not how to run QuasarDB in production.
+
+- `fixtures/packer/qdbd` and `fixtures/packer/qdb-rest`: a QuasarDB node
+  image and a REST API image. Both install the node component exactly as
+  shown above.
+- `fixtures/opentofu/cluster`: a secured two-node cluster and one REST
+  instance with a small workload, which push to a monitoring server.
+- `fixtures/opentofu/alert-topic`: an SNS topic with an SQS queue
+  subscribed, to read the alerts that arrive.
+
+QuasarDB runs here without a license file, as the community edition, which
+allows two nodes. Each directory has a short README of its own.
+
+### From nothing to a running cluster
+
+Before you start, on top of the [requirements](#requirements):
+
+- The private subnet needs a way out (a NAT gateway), and the machine that
+  runs Packer and opens Grafana must reach addresses in it.
+- The four instances use eight vCPUs of the EC2 quota "Running On-Demand
+  Standard instances", and each image build two more while it runs. A new
+  account can have less:
+  `aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A`
+- Instances, volumes, snapshots and the NAT gateway cost money until they
+  are removed, see [Remove everything](#remove-everything).
+
+Run every block from the root of the repository. In every directory, copy
+the `.example` variable file first and fill it in.
+
+1. Build the server image, see [Build the server image](#build-the-server-image),
+   and the two fixture images. Each build prints the id of its image and
+   writes it to `packer-manifest.json`:
+
+   ```
+   (cd fixtures/packer/qdbd     && packer init . && packer build .)
+   (cd fixtures/packer/qdb-rest && packer init . && packer build .)
+   ```
+
+2. Create the alert topic:
+
+   ```
+   (cd fixtures/opentofu/alert-topic && tofu init && tofu apply)
+   ```
+
+3. [Deploy the server](#deploy-the-server) with its image, and with the
+   `topic_arn` of step 2 as `alert_sns_topic_arn` (CloudFormation:
+   `ServerAlertSnsTopicArn`).
+4. Deploy the cluster with these values:
+
+   | Variable of the cluster           | Comes from                                                                            |
+   | --------------------------------- | ------------------------------------------------------------------------------------- |
+   | `qdbd_ami_id`, `rest_ami_id`      | The two fixture images                                                                |
+   | `monitoring_server_address`       | The server's output `private_ip` (`PrivateIp`)                                        |
+   | `ingest_client_security_group_id` | The server's output `ingest_client_security_group_id` (`IngestClientSecurityGroupId`) |
+
+   ```
+   (cd fixtures/opentofu/cluster && tofu init && tofu apply)
+   ```
+
+   **Warning:** the database is on the root volumes of the nodes. A later
+   `apply` that changes an image, the name, the node count, the server's
+   address or a secret replaces nodes and destroys their data, and a
+   `destroy` deletes the secrets at once. Read the plan first.
+
+5. Give the instances ten minutes, then [check the deployment](#check-a-deployment).
+   The nodes wait up to 15 minutes for their keys. When a node or the REST
+   API is still missing after that, `journalctl -u qdb-fixture` on the
+   instance says why. `tofu output` in `fixtures/opentofu/cluster` shows the
+   instance ids for Session Manager.
+
+Node 1 creates the keys of the cluster and of three users at its first boot
+and puts them into three Secrets Manager secrets: one for the nodes, one for
+the REST instance, and one with only the monitoring user's key, which is the
+one the node component reads. Only node 1 may write them, and the REST
+instance can read only its own, which holds neither the cluster's private
+key nor the monitoring user's.
+
+No key has to leave the instances. If a test needs one, read it into a file
+that only you can read, outside the repository, and delete it afterwards: a
+key printed to a terminal stays in its history and its logs.
+
+### See an alert arrive
+
+Stop `qdbd` on the second node, and wait for the alert. It takes about two
+minutes, because the rule waits for a minute and Grafana groups alerts for
+30 seconds:
+
+```
+node=<second of the node_instance_ids>
+host=<second of the node_hosts>
+queue_url="$(cd fixtures/opentofu/alert-topic && tofu output -raw queue_url)"
+
+aws sqs purge-queue --queue-url "$queue_url" && sleep 60
+command_id="$(aws ssm send-command --document-name AWS-RunShellScript \
+  --instance-ids "$node" --parameters 'commands=["systemctl stop qdbd"]' \
+  --query Command.CommandId --output text)"
+aws ssm wait command-executed --command-id "$command_id" --instance-id "$node"
+python3 fixtures/opentofu/alert-topic/wait_for_alert.py \
+  --queue-url "$queue_url" --host "$host" --state firing
+```
+
+The purge removes older messages, so that none is taken for the new one. The
+script prints every message that arrives and ends with exit status 0 at the
+right one: rule "QuasarDB node down", this host, under "Firing". It gives up
+after ten minutes. Other alerts can arrive too.
+
+Then start `qdbd` again and wait for the recovery:
+
+```
+command_id="$(aws ssm send-command --document-name AWS-RunShellScript \
+  --instance-ids "$node" --parameters 'commands=["systemctl start qdbd"]' \
+  --query Command.CommandId --output text)"
+aws ssm wait command-executed --command-id "$command_id" --instance-id "$node"
+python3 fixtures/opentofu/alert-topic/wait_for_alert.py \
+  --queue-url "$queue_url" --host "$host" --state resolved
+```
+
+### Remove everything
+
+In this order: the cluster uses a security group of the server, and the
+server uses the topic.
+
+1. `(cd fixtures/opentofu/cluster && tofu destroy)`
+2. The server, as in [Remove](#remove). With CloudFormation, wait for the
+   end: `aws cloudformation wait stack-delete-complete --stack-name qdb-monitoring`
+3. `(cd fixtures/opentofu/alert-topic && tofu destroy)`
+4. The three images with their snapshots, one command for each id. The ids
+   are in the three `packer-manifest.json` files, also those of earlier
+   builds:
+
+   ```
+   aws ec2 deregister-image --image-id ami-xxxxxxxxxxxxxxxxx --delete-associated-snapshots
+   ```
+
+   A snapshot that another image uses too is kept.
+
+5. What you made for this only, such as a NAT gateway.
 
 ## Decisions
 

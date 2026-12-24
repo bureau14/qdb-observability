@@ -1,0 +1,53 @@
+#!/bin/bash
+# A small, endless workload straight against the cluster, with qdbsh: one
+# row per second, and an aggregation every ten seconds.
+
+set -uo pipefail
+
+SETTINGS=/etc/qdb-fixture/fixture.env
+TABLE=fixture_ticks
+
+setting() {
+  sed -n "s/^$1=//p" "$SETTINGS" | tail -n 1
+}
+
+query() {
+  qdbsh --cluster "$(setting FIXTURE_CLUSTER_URI)" \
+    --cluster-public-key-file /usr/share/qdb/cluster_public.key \
+    --user-security-file /etc/qdb-fixture/workload.key \
+    --log-directory /tmp -c "$1" >/dev/null
+}
+
+# The cluster can still be starting when this instance is up, so the table is
+# made as soon as the cluster answers. A table that exists ends the wait.
+# What qdbsh says about a failed attempt goes to the journal of this unit.
+wait_for_table() {
+  until query "SHOW TABLE $TABLE" 2>/dev/null; do
+    query "CREATE TABLE $TABLE (\$timestamp TIMESTAMP, price DOUBLE, volume INT64)" ||
+      echo "workload-direct: no table $TABLE yet, trying again" >&2
+    sleep 5
+  done
+}
+
+insert_row() {
+  query "INSERT INTO $TABLE (\$timestamp, price, volume) VALUES (now, $((RANDOM % 1000)).$((RANDOM % 100)), $((RANDOM % 500)))"
+}
+
+aggregate() {
+  query "SELECT count(price), avg(price), sum(volume) FROM $TABLE IN RANGE(now, -10min)"
+}
+
+n=0
+wait_for_table
+while true; do
+  # The nodes can be replaced under this instance, and the table goes with
+  # them. So every failed insert leads back to the table.
+  if ! insert_row; then
+    echo "workload-direct: insert failed, looking for the table again" >&2
+    sleep 5
+    wait_for_table
+  fi
+  n=$((n + 1))
+  if [ $((n % 10)) -eq 0 ]; then aggregate; fi
+  sleep 1
+done
