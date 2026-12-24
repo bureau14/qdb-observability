@@ -1,0 +1,1312 @@
+{
+  "id": null,
+  "uid": "qdb-cluster-overview",
+  "title": "QuasarDB / Cluster overview",
+  "description": "Is the cluster healthy, and what is it doing.",
+  "tags": ["quasardb"],
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 42,
+  "timezone": "browser",
+  "time": { "from": "now-1h", "to": "now" },
+  "refresh": "30s",
+  "annotations": { "list": [] },
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "QuasarDB dashboards",
+      "tags": ["quasardb"],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "icon": "external link",
+      "tooltip": "",
+      "url": ""
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "cluster",
+        "label": "Cluster",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "description": "Clusters with a node that reported in the selected time range or in the last 24 hours.",
+        "definition": "query_result(group by (cluster) (present_over_time(up{job=\"qdbd\"}[$__range]) or present_over_time(up{job=\"qdbd\"}[1d])))",
+        "query": {
+          "qryType": 3,
+          "query": "query_result(group by (cluster) (present_over_time(up{job=\"qdbd\"}[$__range]) or present_over_time(up{job=\"qdbd\"}[1d])))",
+          "refId": "cluster"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false,
+        "hide": 0,
+        "regex": "/cluster=\"([^\"]+)\"/",
+        "options": [],
+        "current": {}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Status",
+      "collapsed": false,
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 1 },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Nodes up / known",
+      "description": "Known: every node whose agent reported in the last 24 hours, so a host that disappeared completely still counts, and so does a node whose collector never answered. Up means the same as in the alert QuasarDB node down.",
+      "gridPos": { "x": 0, "y": 1, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": { "mode": "fixed", "fixedColor": "text" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "legendFormat": "up",
+          "expr": "sum(max by (cluster, instance) (last_over_time(qdb_up{cluster=\"$cluster\"}[1m])) or 0 * group by (cluster, instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\"}[1d])))"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "legendFormat": "known",
+          "expr": "count(max by (cluster, instance) (last_over_time(qdb_up{cluster=\"$cluster\"}[1m])) or 0 * group by (cluster, instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\"}[1d])))"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Nodes down",
+      "description": "Nodes known in the last 24 hours that do not answer now, or whose host sends nothing. A node that was removed on purpose counts for 24 hours.",
+      "gridPos": { "x": 6, "y": 1, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "background",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "legendFormat": "down",
+          "expr": "sum(1 - (max by (cluster, instance) (last_over_time(qdb_up{cluster=\"$cluster\"}[1m])) or 0 * group by (cluster, instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\"}[1d]))))"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Requests",
+      "description": "Requests per second now, all nodes that report. No data means that no node reports, not that there are no requests.",
+      "gridPos": { "x": 12, "y": 1, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "color": { "mode": "fixed", "fixedColor": "blue" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "value",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "legendFormat": "requests",
+          "expr": "sum(rate(qdb_requests_total_count{cluster=\"$cluster\"}[$__rate_interval]))"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Failed requests",
+      "description": "Share of the requests of the last 5 minutes that failed, 0 when there were none. No data means that no node reports.",
+      "gridPos": { "x": 18, "y": 1, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 2,
+          "min": 0,
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 0.01 },
+              { "color": "red", "value": 0.05 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "value",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "legendFormat": "failed",
+          "expr": "sum(rate((1 * qdb_requests_failures_count{cluster=\"$cluster\"} or 0 * qdb_requests_total_count{cluster=\"$cluster\"})[5m:15s])) / (sum(rate(qdb_requests_total_count{cluster=\"$cluster\"}[5m])) > 0) or 0 * sum(rate(qdb_requests_total_count{cluster=\"$cluster\"}[5m]))"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Session use, busiest node",
+      "description": "Sessions in use as a share of the configured maximum, on the node where it is highest. At 100% the node refuses new sessions.",
+      "gridPos": { "x": 0, "y": 4, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "min": 0,
+          "max": 1,
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 0.75 },
+              { "color": "red", "value": 0.9 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "value",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "legendFormat": "sessions",
+          "expr": "max(last_over_time(qdb_network_sessions_unavailable_count{cluster=\"$cluster\"}[1m]) / (last_over_time(qdb_network_sessions_max_count{cluster=\"$cluster\"}[1m]) > 0))"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Stored data",
+      "description": "Sum over all nodes, replicas included. Data that is still in the memtables is not in it. While a known node does not report, the sum lacks its part and is marked as incomplete.",
+      "gridPos": { "x": 6, "y": 4, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": { "mode": "fixed", "fixedColor": "text" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{nodes}}",
+          "expr": "label_replace(sum(last_over_time(qdb_persistence_utilized_bytes{cluster=\"$cluster\"}[1m])), \"nodes\", \"all nodes\", \"\", \"\") and on () (count(last_over_time(qdb_persistence_utilized_bytes{cluster=\"$cluster\"}[1m])) >= count(group by (instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\"}[1d])))) or label_replace(sum(last_over_time(qdb_persistence_utilized_bytes{cluster=\"$cluster\"}[1m])), \"nodes\", \"incomplete, a node is missing\", \"\", \"\") and on () (count(last_over_time(qdb_persistence_utilized_bytes{cluster=\"$cluster\"}[1m])) < count(group by (instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\"}[1d]))))"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Entries",
+      "description": "Sum over all nodes, replicas included. While a known node does not report, the sum lacks its part and is marked as incomplete.",
+      "gridPos": { "x": 12, "y": 4, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "fixed", "fixedColor": "text" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{nodes}}",
+          "expr": "label_replace(sum(last_over_time(qdb_persistence_entries_count{cluster=\"$cluster\"}[1m])), \"nodes\", \"all nodes\", \"\", \"\") and on () (count(last_over_time(qdb_persistence_entries_count{cluster=\"$cluster\"}[1m])) >= count(group by (instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\"}[1d])))) or label_replace(sum(last_over_time(qdb_persistence_entries_count{cluster=\"$cluster\"}[1m])), \"nodes\", \"incomplete, a node is missing\", \"\", \"\") and on () (count(last_over_time(qdb_persistence_entries_count{cluster=\"$cluster\"}[1m])) < count(group by (instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\"}[1d]))))"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "License remaining",
+      "description": "Days until the license expires, on the node where it expires first.",
+      "gridPos": { "x": 18, "y": 4, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: days",
+          "decimals": 0,
+          "color": { "mode": "thresholds" },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "31337": { "text": "no expiry", "color": "green", "index": 0 }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "orange", "value": 14 },
+              { "color": "green", "value": 30 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "value",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "legendFormat": "license",
+          "expr": "min(qdb_license_remaining_days_count{cluster=\"$cluster\"})"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Nodes",
+      "description": "Every node that reported in the last 24 hours. Click a host for its details.",
+      "gridPos": { "x": 0, "y": 7, "w": 24, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": { "custom": { "align": "left" } },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Host" },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show this node",
+                    "url": "/d/qdb-node?var-cluster=${cluster}&var-host=${__value.raw}&${__url_time_range}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Up" },
+            "properties": [
+              { "id": "custom.cellOptions", "value": { "type": "color-text" } },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": { "text": "down", "color": "red", "index": 0 },
+                      "1": { "text": "up", "color": "green", "index": 1 }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Uptime" },
+            "properties": [
+              { "id": "unit", "value": "s" },
+              { "id": "decimals", "value": 1 }
+            ]
+          }
+        ]
+      },
+      "options": { "showHeader": true, "cellHeight": "sm" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "expr": "max by (instance) (max by (cluster, instance) (last_over_time(qdb_up{cluster=\"$cluster\"}[1m])) or 0 * group by (cluster, instance) (present_over_time(up{job=\"qdbd\", cluster=\"$cluster\"}[1d])))"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "expr": "max by (instance, version) (label_replace(qdb_engine_version_info{cluster=\"$cluster\"}, \"version\", \"$1\", \"value\", \"(.*)\"))"
+        },
+        {
+          "refId": "C",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "expr": "max by (instance, node_id) (label_replace(qdb_chord_node_id_info{cluster=\"$cluster\"}, \"node_id\", \"$1\", \"value\", \"(.*)\"))"
+        },
+        {
+          "refId": "D",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "expr": "time() - max by (instance) (qdb_startup_epoch{cluster=\"$cluster\"})"
+        },
+        {
+          "refId": "E",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "expr": "max by (instance) (qdb_network_sessions_unavailable_count{cluster=\"$cluster\"})"
+        },
+        {
+          "refId": "F",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "expr": "max by (instance) (qdb_network_sessions_max_count{cluster=\"$cluster\"})"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": { "byField": "instance", "mode": "outer" }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "instance",
+                "Value #A",
+                "version",
+                "node_id",
+                "Value #D",
+                "Value #E",
+                "Value #F"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "instance": 0,
+              "Value #A": 1,
+              "version": 2,
+              "node_id": 3,
+              "Value #D": 4,
+              "Value #E": 5,
+              "Value #F": 6
+            },
+            "renameByName": {
+              "instance": "Host",
+              "Value #A": "Up",
+              "version": "Version",
+              "node_id": "Node id",
+              "Value #D": "Uptime",
+              "Value #E": "Sessions in use",
+              "Value #F": "Sessions max"
+            }
+          }
+        }
+      ]
+    },
+
+    {
+      "id": 20,
+      "type": "row",
+      "title": "Requests",
+      "collapsed": false,
+      "gridPos": { "x": 0, "y": 13, "w": 24, "h": 1 },
+      "panels": []
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Request rate",
+      "gridPos": { "x": 0, "y": 14, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0,
+          "custom": { "fillOpacity": 10, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}}",
+          "expr": "sum by (instance) (rate(qdb_requests_total_count{cluster=\"$cluster\"}[$__rate_interval]))"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Failed request rate",
+      "description": "A node that had no failure since its start has no failure statistic; it is shown as 0.",
+      "gridPos": { "x": 12, "y": 14, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0,
+          "custom": { "fillOpacity": 10, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}}",
+          "expr": "sum by (instance) (rate((1 * qdb_requests_failures_count{cluster=\"$cluster\"} or 0 * qdb_requests_total_count{cluster=\"$cluster\"})[$__rate_interval:15s]))"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Request bytes in",
+      "gridPos": { "x": 0, "y": 22, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": 0,
+          "custom": { "fillOpacity": 10, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}}",
+          "expr": "sum by (instance) (rate(qdb_requests_in_bytes{cluster=\"$cluster\"}[$__rate_interval]))"
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Request bytes out",
+      "gridPos": { "x": 12, "y": 22, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": 0,
+          "custom": { "fillOpacity": 10, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}}",
+          "expr": "sum by (instance) (rate(qdb_requests_out_bytes{cluster=\"$cluster\"}[$__rate_interval]))"
+        }
+      ]
+    },
+
+    {
+      "id": 30,
+      "type": "row",
+      "title": "Sessions and stored data",
+      "collapsed": false,
+      "gridPos": { "x": 0, "y": 30, "w": 24, "h": 1 },
+      "panels": []
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "Sessions in use and maximum",
+      "gridPos": { "x": 0, "y": 31, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "custom": { "fillOpacity": 0, "showPoints": "never" }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byFrameRefID", "options": "B" },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": { "fill": "dash", "dash": [8, 8] }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}} in use",
+          "expr": "max by (instance) (qdb_network_sessions_unavailable_count{cluster=\"$cluster\"})"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}} maximum",
+          "expr": "max by (instance) (qdb_network_sessions_max_count{cluster=\"$cluster\"})"
+        }
+      ]
+    },
+    {
+      "id": 32,
+      "type": "timeseries",
+      "title": "Stored data",
+      "description": "Data on disk. Data that is still in the memtables is not in it.",
+      "gridPos": { "x": 8, "y": 31, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "custom": { "fillOpacity": 10, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}}",
+          "expr": "max by (instance) (qdb_persistence_utilized_bytes{cluster=\"$cluster\"})"
+        }
+      ]
+    },
+    {
+      "id": 33,
+      "type": "timeseries",
+      "title": "Entries",
+      "gridPos": { "x": 16, "y": 31, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": { "fillOpacity": 10, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}}",
+          "expr": "max by (instance) (qdb_persistence_entries_count{cluster=\"$cluster\"})"
+        }
+      ]
+    },
+
+    {
+      "id": 40,
+      "type": "row",
+      "title": "Memory",
+      "collapsed": false,
+      "gridPos": { "x": 0, "y": 39, "w": 24, "h": 1 },
+      "panels": []
+    },
+    {
+      "id": 41,
+      "type": "timeseries",
+      "title": "Physical memory used and total",
+      "description": "Memory of the whole host. The page cache counts as used here, so a high value alone is no problem.",
+      "gridPos": { "x": 0, "y": 40, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "custom": { "fillOpacity": 0, "showPoints": "never" }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byFrameRefID", "options": "B" },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": { "fill": "dash", "dash": [8, 8] }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}} used",
+          "expr": "max by (instance) (qdb_memory_physmem_used_bytes{cluster=\"$cluster\"})"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}} total",
+          "expr": "max by (instance) (qdb_memory_physmem_total_bytes{cluster=\"$cluster\"})"
+        }
+      ]
+    },
+    {
+      "id": 42,
+      "type": "timeseries",
+      "title": "Persistence memory",
+      "description": "Memory of the RocksDB layer: memtables, block cache and table readers.",
+      "gridPos": { "x": 12, "y": 40, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "custom": { "fillOpacity": 10, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}}",
+          "expr": "max by (instance) (qdb_memory_persistence_total_bytes{cluster=\"$cluster\"})"
+        }
+      ]
+    },
+
+    {
+      "id": 50,
+      "type": "row",
+      "title": "RocksDB",
+      "collapsed": false,
+      "gridPos": { "x": 0, "y": 48, "w": 24, "h": 1 },
+      "panels": []
+    },
+    {
+      "id": 51,
+      "type": "timeseries",
+      "title": "Pending compaction",
+      "description": "Estimated bytes that compaction still has to rewrite. A value that keeps growing means that compaction cannot follow the writes.",
+      "gridPos": { "x": 0, "y": 49, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "custom": { "fillOpacity": 10, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}}",
+          "expr": "max by (instance) (qdb_persistence_rocksdb_estimate_pending_compaction_bytes{cluster=\"$cluster\"})"
+        }
+      ]
+    },
+    {
+      "id": 52,
+      "type": "timeseries",
+      "title": "Running compactions and flushes",
+      "gridPos": { "x": 8, "y": 49, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "custom": { "fillOpacity": 0, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}} compactions",
+          "expr": "max by (instance) (qdb_persistence_rocksdb_num_running_compactions_count{cluster=\"$cluster\"})"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}} flushes",
+          "expr": "max by (instance) (qdb_persistence_rocksdb_num_running_flushes_count{cluster=\"$cluster\"})"
+        }
+      ]
+    },
+    {
+      "id": 53,
+      "type": "timeseries",
+      "title": "Delayed write rate",
+      "description": "The rate to which RocksDB slows writes down. 0 means that writes are not slowed down.",
+      "gridPos": { "x": 16, "y": 49, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": 0,
+          "custom": { "fillOpacity": 10, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}}",
+          "expr": "max by (instance) (qdb_persistence_rocksdb_actual_delayed_write_rate{cluster=\"$cluster\"})"
+        }
+      ]
+    },
+    {
+      "id": 54,
+      "type": "timeseries",
+      "title": "Memtable size",
+      "gridPos": { "x": 0, "y": 57, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "custom": { "fillOpacity": 10, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}}",
+          "expr": "max by (instance) (qdb_persistence_rocksdb_size_all_memtables_bytes{cluster=\"$cluster\"})"
+        }
+      ]
+    },
+    {
+      "id": 55,
+      "type": "timeseries",
+      "title": "SST file size",
+      "description": "Total: every SST file on disk. Live: the files of the current version only.",
+      "gridPos": { "x": 8, "y": 57, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "custom": { "fillOpacity": 0, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}} total",
+          "expr": "max by (instance) (qdb_persistence_rocksdb_total_sst_files_size_bytes{cluster=\"$cluster\"})"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}} live",
+          "expr": "max by (instance) (qdb_persistence_rocksdb_live_sst_files_size_bytes{cluster=\"$cluster\"})"
+        }
+      ]
+    },
+    {
+      "id": 56,
+      "type": "timeseries",
+      "title": "Block cache used and capacity",
+      "gridPos": { "x": 16, "y": 57, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "custom": { "fillOpacity": 0, "showPoints": "never" }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byFrameRefID", "options": "B" },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": { "fill": "dash", "dash": [8, 8] }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}} used",
+          "expr": "max by (instance) (qdb_persistence_rocksdb_block_cache_usage_bytes{cluster=\"$cluster\"})"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}} capacity",
+          "expr": "max by (instance) (qdb_persistence_rocksdb_block_cache_capacity_bytes{cluster=\"$cluster\"})"
+        }
+      ]
+    },
+    {
+      "id": 57,
+      "type": "stat",
+      "title": "Background errors since start",
+      "description": "Whether a RocksDB flush or compaction failed since the node started. If so, read the rocksdb log. The number itself is not shown: on QuasarDB 3.14.4 it keeps growing after a single error, so it does not count errors.",
+      "gridPos": { "x": 0, "y": 65, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "none", "index": 0 },
+                "1": { "text": "errors", "index": 1 }
+              }
+            }
+          ],
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{instance}}",
+          "expr": "max by (instance) (qdb_persistence_rocksdb_background_errors_count{cluster=\"$cluster\"}) > bool 0"
+        }
+      ]
+    },
+    {
+      "id": 58,
+      "type": "timeseries",
+      "title": "Persistence read and write rate",
+      "description": "Bytes that QuasarDB reads from and writes to RocksDB. QuasarDB declares these two running totals as gauges, so the slope comes from deriv(), not rate(). A restart of qdbd shows as a gap.",
+      "gridPos": { "x": 8, "y": 65, "w": 16, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": 0,
+          "custom": { "fillOpacity": 0, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}} read",
+          "expr": "max by (instance) (clamp_min(deriv(qdb_persistence_read_bytes{cluster=\"$cluster\"}[$__rate_interval]), 0) unless on (cluster, instance) changes(qdb_startup_epoch{cluster=\"$cluster\"}[$__rate_interval]) > 0)"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}} written",
+          "expr": "max by (instance) (clamp_min(deriv(qdb_persistence_written_bytes{cluster=\"$cluster\"}[$__rate_interval]), 0) unless on (cluster, instance) changes(qdb_startup_epoch{cluster=\"$cluster\"}[$__rate_interval]) > 0)"
+        }
+      ]
+    },
+
+    {
+      "id": 60,
+      "type": "row",
+      "title": "Collector",
+      "collapsed": false,
+      "gridPos": { "x": 0, "y": 73, "w": 24, "h": 1 },
+      "panels": []
+    },
+    {
+      "id": 61,
+      "type": "timeseries",
+      "title": "Collector scrape duration",
+      "description": "Time that the collector needs to read all statistics of its node.",
+      "gridPos": { "x": 0, "y": 74, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": { "fillOpacity": 10, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}}",
+          "expr": "max by (instance) (qdb_collector_scrape_duration_seconds{cluster=\"$cluster\"})"
+        }
+      ]
+    },
+    {
+      "id": 62,
+      "type": "timeseries",
+      "title": "Statistics read by the collector",
+      "gridPos": { "x": 12, "y": 74, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "custom": { "fillOpacity": 10, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "legendFormat": "{{instance}}",
+          "expr": "max by (instance) (qdb_collector_statistics{cluster=\"$cluster\"})"
+        }
+      ]
+    },
+
+    {
+      "id": 70,
+      "type": "row",
+      "title": "Recent errors and warnings",
+      "collapsed": false,
+      "gridPos": { "x": 0, "y": 81, "w": 24, "h": 1 },
+      "panels": []
+    },
+    {
+      "id": 71,
+      "type": "logs",
+      "title": "QuasarDB errors and warnings",
+      "description": "Empty when no node logged a warning or an error in the selected time range.",
+      "gridPos": { "x": 0, "y": 82, "w": 24, "h": 11 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "queryType": "range",
+          "maxLines": 200,
+          "expr": "{cluster=\"$cluster\", source=~\"qdbd|rocksdb\", level=~\"warning|error|critical\"}"
+        }
+      ]
+    }
+  ]
+}

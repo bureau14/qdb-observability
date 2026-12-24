@@ -252,6 +252,127 @@ qdb_user_add -u monitoring --uid 10 --privileges 0 \
   -p /etc/qdb/users.conf -s monitoring-user.key
 ```
 
+## Dashboards and alerts
+
+Grafana shows four dashboards in the folder "QuasarDB":
+
+- **Cluster overview**: which nodes are up, requests, sessions, storage,
+  memory, RocksDB health, license, and the latest warnings and errors.
+- **Node**: one host in depth, QuasarDB statistics and host resources. It
+  serves every host that reports; the QuasarDB part stays empty for a host
+  without `qdbd`.
+- **REST API**: request rates, latencies, errors, sessions and the process.
+  It opens on one host; select more to compare them.
+- **Logs**: the log lines by cluster, host, source and level, with a search
+  for a regular expression or plain text. Each list shows the newest 500
+  lines that match. For older ones, narrow the time range or open the query
+  in Explore.
+
+A node, a host or a REST API is known from its first report until 24 hours
+after its last one. For that time it counts, and is shown as down when it
+does not report or when the collector never got an answer. The overview and
+the alerts use the same query for this. A cluster or host that reported
+within the selected time range can be selected for longer than that.
+
+The alert rules are in
+`packer/monitoring-server/files/etc/grafana/provisioning/alerting/rules.yaml`:
+
+| Rule                                         | Condition                                                                | Must hold for |
+| -------------------------------------------- | ------------------------------------------------------------------------ | ------------- |
+| QuasarDB node down                           | The latest answer within 1 minute is "down", or there is none            | 1 minute      |
+| Host not reporting                           | The latest host metrics scrape within 2 minutes failed, or there is none | 2 minutes     |
+| QuasarDB REST API down                       | The latest scrape within 1 minute failed, or there is none               | 1 minute      |
+| QuasarDB REST API cannot reach the cluster   | The circuit breaker of `qdb_rest` is open                                | 1 minute      |
+| QuasarDB sessions nearly exhausted           | More than 90% of a node's sessions are in use                            | 5 minutes     |
+| QuasarDB requests failing                    | More than 5% of a node's requests of the last 5 minutes failed           | 5 minutes     |
+| RocksDB background errors                    | A flush or compaction failed since `qdbd` started; stays until a restart | at once       |
+| RocksDB slows down writes                    | RocksDB limits the write rate                                            | 2 minutes     |
+| QuasarDB license expires soon                | Fewer than 30 days are left                                              | 1 hour        |
+| QuasarDB REST API answers with server errors | More than 5% of the answers of the last 5 minutes are 5xx                | 5 minutes     |
+| QuasarDB REST API is slow                    | A request took more than 5 seconds on average over 5 minutes             | 10 minutes    |
+| QuasarDB REST API sessions nearly exhausted  | More than 90% of the sessions that `qdb_rest` allows itself are in use   | 5 minutes     |
+| Disk space low                               | A writable filesystem has less than 15% free                             | 5 minutes     |
+| Disk almost full                             | A writable filesystem has less than 5% free                              | 5 minutes     |
+| Disk fills up within a day                   | Less than 40% free, and none left in 24 hours at the pace of the last 6  | 1 hour        |
+| Inodes low                                   | A writable filesystem has less than 10% of its inodes free               | 5 minutes     |
+| Filesystem became read-only                  | It was writable during the last day                                      | 2 minutes     |
+| CPU usage high                               | More than 90% over 5 minutes, without iowait and steal                   | 5 minutes     |
+| Memory low                                   | Less than 10% available                                                  | 5 minutes     |
+| Disk saturated                               | More than 10 requests queued on average over 5 minutes                   | 30 minutes    |
+| Host metrics incomplete                      | The CPU, disk, filesystem or memory metrics of a host cannot be read     | 5 minutes     |
+| Errors in the QuasarDB log                   | `qdbd` logged a line of level error or above in the last 15 minutes      | at once       |
+| Errors in the RocksDB log                    | The same for the RocksDB log                                             | at once       |
+| Monitoring service down                      | Prometheus, Loki or Grafana had no good scrape within 2 minutes          | 2 minutes     |
+| Alert rules are not evaluated                | Evaluations failed or were skipped in the last 5 minutes                 | 10 minutes    |
+| Alert notifications fail                     | A notification failed in the last 15 minutes                             | at once       |
+| Loki does not accept logs                    | Loki answered pushes with a 5xx status in the last 5 minutes             | 5 minutes     |
+| Metrics are lost on the way to the server    | Alloy lost samples in the last 5 minutes                                 | 5 minutes     |
+| Logs are lost on the way to the server       | Alloy dropped log lines in the last 5 minutes                            | 5 minutes     |
+| Alloy component unhealthy                    | A part of Alloy is unhealthy or has exited                               | 10 minutes    |
+
+Grafana evaluates the first four rules every 30 seconds and the others every
+minute, so an alert comes up to one evaluation later than the table says. A
+host that disappears needs both times: about two minutes for "QuasarDB node
+down" and four for "Host not reporting". A scrape that fails counts at once.
+
+What to know when reading an alert:
+
+- **Unreachable or not reporting.** "QuasarDB node down" alone means that the
+  host reports, and `qdbd` or its collector does not answer. Together with
+  "Host not reporting" it means that nothing arrives from the host, and says
+  nothing about `qdbd` itself.
+- **Missing data is no recovery.** When the data behind a firing alert stops,
+  the alert keeps firing until the data is back, for up to a day.
+- **Planned removal.** A host that is removed on purpose is reported as down
+  for 24 hours. Create a silence for its `instance` label before you remove
+  it. After those 24 hours the host is forgotten and the alert resolves, with
+  the annotation `grafana_state_reason: MissingSeries`: it is no longer
+  watched, not repaired.
+- **Labels.** `severity` is `critical` or `warning`. `category` is
+  `availability`, `database`, `rest`, `host`, `log` or `monitoring`.
+
+The rules cannot report that the whole monitoring server is gone. For that,
+let something outside of it ask `http://<server>:3000/api/health`
+regularly.
+
+### Notifications
+
+With `alert_sns_topic_arn` set, alerts and recoveries are published to that
+topic. Without it the rules still show their state in Grafana. In the test,
+the message for a stopped `qdbd` reached the topic two minutes after the
+stop, and the recovery two minutes after the start.
+
+- The topic must be a **standard** topic. Do not use a FIFO topic, whose ARN
+  ends in `.fifo`: Grafana uses the same deduplication id for all messages of
+  a group, so SNS would silently drop a recovery that follows its alert
+  within five minutes.
+- Alerts of the same host share a message, so a host that fails sends one
+  message that lists every rule it trips. Alerts that name no host share the
+  message of their cluster. The first one waits 30 seconds for others, and
+  changes to the group follow at most every two minutes. An alert that comes and goes within those times may send no
+  message. An alert that keeps firing is repeated every four hours.
+- Delivery is at least once. When the server stops abruptly, Grafana can lose
+  the record of what it sent and send it again, so a consumer must accept a
+  repeated message.
+
+To test the subscription without an alert, publish to the topic yourself:
+`aws sns publish --topic-arn <arn> --message test`. To test the whole way,
+stop `qdbd` on a test node and start it again after the message.
+
+Two things to know about the numbers, both seen on QuasarDB 3.14.4:
+
+- The RocksDB totals for flush and compaction bytes and for background
+  errors keep growing between events. The dashboards therefore show a
+  read and write rate from other statistics, and "errors or none" where a
+  count would mislead.
+- `qdbd` reports as used memory everything that is not free, the page cache
+  included. The host's "Memory used" is the lower, more useful number.
+
+Dashboards and rules are files in the image. To change one, change the file
+and build a new image. A dashboard whose file is removed disappears with the
+new image. A rule that is removed must also be named under `deleteRules` in
+`rules.yaml`, because Grafana keeps its rules on the data volume.
+
 ## Decisions
 
 Each decision names the evidence that settled it. "Live" means a command run
@@ -416,6 +537,12 @@ node still has it:
 Prometheus deletes its oldest metrics before their retention ends when it
 fills half of the data volume. Loki limits its logs by age only, so the
 volume must be large enough for them.
+
+### Alerts: Grafana-managed rules
+
+Grafana evaluates the rules and sends the notifications. One rule engine
+covers both Prometheus and Loki queries, the SNS contact point signs with
+the instance role, and no further daemon runs on the server.
 
 ### Versions
 
