@@ -775,6 +775,33 @@ and build a new image. A dashboard whose file is removed disappears with the
 new image. A rule that is removed must also be named under `deleteRules` in
 `rules.yaml`, because Grafana keeps its rules on the data volume.
 
+## Check a deployment
+
+```
+export GRAFANA_PASSWORD="$(aws secretsmanager get-secret-value \
+  --query SecretString --output text --secret-id <admin secret ARN> |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["password"])')"
+python3 verify/check_server.py --grafana http://<address>:3000 \
+  --expect-sns --expect-qdbd-nodes 2 --expect-rest
+python3 verify/check_dashboards.py --grafana http://<address>:3000
+```
+
+The first checks that Grafana, its datasources, dashboards, alert rules and
+the expected metrics and logs are there, that the logs can be queried by
+host and source, and that each log line kept its own time. The second runs
+every query of every dashboard panel, through Grafana, and reports the
+panels that return no data.
+
+Both exit with 0 only when everything passed. The second takes the
+dashboards' default selection: the first QuasarDB cluster and its first
+host. `--set host=NAME` checks the Node dashboard for another host.
+
+Four panels list only warnings and errors, and a cluster that logged none
+in the last hour leaves them empty, which the second check reports as a
+failure: "QuasarDB errors and warnings" on the overview, "Warnings and
+errors" and "Hosts and sources with the most warnings and errors" on Logs,
+and "Warnings, errors and failed queries" on REST API.
+
 ## Decisions
 
 Each decision names the evidence that settled it. "Live" means a command run
