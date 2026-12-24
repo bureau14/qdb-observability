@@ -1,0 +1,471 @@
+# Alert rules, evaluated by Grafana. Where they notify is decided by
+# notifications.yaml, which server-configure writes at boot.
+#
+# Every rule has the same shape: query A returns one series per thing that
+# can be wrong, and B compares it with a threshold. A query that returns
+# nothing means nothing is wrong (noDataState: OK).
+#
+# Nodes push, so a host that is gone sends nothing at all. The "down" rules
+# therefore ask which series were present during the last day and are not
+# present and healthy now. A host that is removed on purpose keeps alerting
+# for a day; silence it in Grafana.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: availability
+    folder: QuasarDB alerts
+    interval: 30s
+    rules:
+      - uid: qdb-node-down
+        title: QuasarDB node down
+        condition: B
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "QuasarDB node {{ $labels.instance }} of cluster {{ $labels.cluster }} is down"
+          description: "qdbd does not answer, the collector cannot read it, or the host stopped reporting. Known during the last day, not up for a minute."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              # A node is known once its agent has tried to scrape the
+              # collector, also when the collector never answered.
+              expr: >-
+                group by (cluster, instance) (present_over_time(up{job="qdbd"}[1d]))
+                unless on (cluster, instance) (last_over_time(qdb_up[1m]) == 1)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+      - uid: qdb-host-not-reporting
+        title: Host not reporting
+        condition: B
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "Host {{ $labels.instance }} of cluster {{ $labels.cluster }} stopped reporting"
+          description: "No host metrics for about four minutes from a host that reported during the last day."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                group by (cluster, instance) (present_over_time(up{job="node"}[1d]))
+                unless on (cluster, instance) (last_over_time(up{job="node"}[2m]) == 1)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+      - uid: qdb-rest-down
+        title: QuasarDB REST API down
+        condition: B
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "The REST API on {{ $labels.instance }} of cluster {{ $labels.cluster }} is down"
+          description: "qdb_rest does not answer its metrics endpoint, or the host stopped reporting."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                group by (cluster, instance) (present_over_time(up{job="qdb_rest"}[1d]))
+                unless on (cluster, instance) (last_over_time(up{job="qdb_rest"}[1m]) == 1)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+      - uid: qdb-rest-breaker-open
+        title: QuasarDB REST API cannot reach the cluster
+        condition: B
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "The REST API on {{ $labels.instance }} stopped calling cluster {{ $labels.cluster }}"
+          description: "The circuit breaker of qdb_rest is open: its calls to the cluster keep failing."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: max by (cluster, instance) (qdb_rest_breaker_state{state="open"})
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+  - orgId: 1
+    name: quasardb
+    folder: QuasarDB alerts
+    interval: 1m
+    rules:
+      - uid: qdb-sessions-nearly-exhausted
+        title: QuasarDB sessions nearly exhausted
+        condition: B
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "Node {{ $labels.instance }} of cluster {{ $labels.cluster }} has few free sessions"
+          description: "More than 90% of the sessions of the node are in use. New clients will be refused."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: qdb_network_sessions_unavailable_count / (qdb_network_sessions_max_count > 0)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.9] }
+
+      - uid: qdb-request-failures
+        title: QuasarDB requests failing
+        condition: B
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "Node {{ $labels.instance }} of cluster {{ $labels.cluster }} fails more than 5% of its requests"
+          description: "Share of failed requests over five minutes, all users together."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                sum by (cluster, instance) (rate(qdb_requests_failures_count[5m]))
+                / (sum by (cluster, instance) (rate(qdb_requests_total_count[5m])) > 0)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.05] }
+
+      - uid: qdb-rocksdb-background-errors
+        title: RocksDB background errors
+        condition: B
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "RocksDB on {{ $labels.instance }} of cluster {{ $labels.cluster }} reports background errors"
+          description: "A flush or a compaction failed. The node may have stopped accepting writes. Read the RocksDB log of the host."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: qdb_persistence_rocksdb_background_errors_count
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+      - uid: qdb-rocksdb-write-stall
+        title: RocksDB slows down writes
+        condition: B
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "RocksDB on {{ $labels.instance }} of cluster {{ $labels.cluster }} delays writes"
+          description: "Compaction does not keep up with the writes, so RocksDB limits the write rate."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: qdb_persistence_rocksdb_actual_delayed_write_rate
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+      # A license without an end reports 31337 days, which never matches.
+      - uid: qdb-license-expires-soon
+        title: QuasarDB license expires soon
+        condition: B
+        for: 1h
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "The license of cluster {{ $labels.cluster }} expires in less than 30 days"
+          description: "Days left on node {{ $labels.instance }}: {{ $values.A.Value }}"
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: qdb_license_remaining_days_count
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [30] }
+
+      - uid: qdb-rest-server-errors
+        title: QuasarDB REST API answers with server errors
+        condition: B
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "The REST API on {{ $labels.instance }} of cluster {{ $labels.cluster }} answers more than 5% of its requests with a 5xx status"
+          description: "Share of 5xx answers over five minutes."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                sum by (cluster, instance) (rate(qdb_rest_http_request_duration_seconds_count{code=~"5.."}[5m]))
+                / (sum by (cluster, instance) (rate(qdb_rest_http_request_duration_seconds_count[5m])) > 0)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.05] }
+
+  - orgId: 1
+    name: hosts
+    folder: QuasarDB alerts
+    interval: 1m
+    rules:
+      - uid: qdb-host-disk-space-low
+        title: Disk space low
+        condition: B
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.mountpoint }} on {{ $labels.instance }} of cluster {{ $labels.cluster }} has less than 15% free"
+          description: "Free share of the filesystem. On the monitoring server, /var/lib/observability holds all metrics and logs."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                min by (cluster, instance, mountpoint) (
+                node_filesystem_avail_bytes{job="node", fstype!~"tmpfs|ramfs|overlay|squashfs|vfat|devtmpfs"}
+                / node_filesystem_size_bytes{job="node", fstype!~"tmpfs|ramfs|overlay|squashfs|vfat|devtmpfs"})
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [0.15] }
+
+      - uid: qdb-host-cpu-high
+        title: CPU usage high
+        condition: B
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} of cluster {{ $labels.cluster }} uses more than 90% of its CPU"
+          description: "Average over all cores for five minutes."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: 1 - avg by (cluster, instance) (rate(node_cpu_seconds_total{job="node", mode="idle"}[5m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.9] }
+
+      - uid: qdb-host-memory-low
+        title: Memory low
+        condition: B
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} of cluster {{ $labels.cluster }} has less than 10% of its memory available"
+          description: "Available share of the memory of the host."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"}
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [0.1] }
+
+  - orgId: 1
+    name: logs
+    folder: QuasarDB alerts
+    interval: 1m
+    rules:
+      - uid: qdb-log-errors
+        title: Errors in the QuasarDB log
+        condition: B
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "qdbd on {{ $labels.host }} of cluster {{ $labels.cluster }} logged errors"
+          description: "Lines of level error or above in the qdbd log during the last five minutes."
+        data:
+          - refId: A
+            datasourceUid: loki
+            queryType: instant
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              queryType: instant
+              expr: sum by (cluster, host) (count_over_time({source="qdbd", level=~"error|critical"}[5m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+      - uid: qdb-rocksdb-log-errors
+        title: Errors in the RocksDB log
+        condition: B
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "RocksDB on {{ $labels.host }} of cluster {{ $labels.cluster }} logged errors"
+          description: "Lines of level error or above in the RocksDB log during the last ten minutes."
+        data:
+          - refId: A
+            datasourceUid: loki
+            queryType: instant
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              queryType: instant
+              expr: sum by (cluster, host) (count_over_time({source="rocksdb", level=~"error|critical"}[10m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
