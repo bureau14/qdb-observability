@@ -1,10 +1,11 @@
 #!/bin/sh
 # Turns /etc/qdb-observability/server.env into the runtime configuration of
 # Prometheus, Loki and Grafana. Runs at every boot, after the data volume is
-# mounted, in two parts:
+# mounted, in three parts, each with a unit of its own:
 #
 #   server-configure storage    before Prometheus and Loki
 #   server-configure grafana    before Grafana
+#   server-configure password   before Grafana, which starts also when it fails
 #
 # Only the second part calls AWS, for the admin password, so a problem with
 # the secret cannot keep the collection of metrics and logs down.
@@ -21,6 +22,8 @@ DATA=/var/lib/observability
 NOTIFICATIONS=/etc/grafana/provisioning/alerting/notifications.yaml
 # grafana.ini reads the admin password of a new database from this file.
 PASSWORD_FILE=$RUN/grafana-admin-password
+# Exists while that file holds what the secret held at the last start.
+PASSWORD_IS_CURRENT=$RUN/grafana-admin-password.current
 ADMIN_USER='admin'
 MAX_RETENTION_DAYS=3650
 
@@ -235,24 +238,46 @@ admin_password() {
   done
 }
 
-# has_users
-# Whether the Grafana database holds a user. Grafana creates its admin user,
-# with the password of the password file, only in a database without users.
-# It creates the database some time before that user, so the file alone does
-# not tell, and the admin can have been renamed, so its login does not tell
-# either. A database that cannot be read counts as having users.
-has_users() {
-  [ -e "$DATA/grafana/grafana.db" ] || return 1
-  python3 - "$DATA/grafana/grafana.db" <<'EOF'
+# look_for_users
+# Prints "yes", "no", or nothing when the database cannot be read. Runs as
+# grafana and opens the database for writing: after a crash SQLite first has
+# to roll back an unfinished change, which it cannot do read-only, and the
+# files that it leaves must belong to grafana.
+look_for_users() {
+  runuser -u grafana -- python3 - "$DATA/grafana/grafana.db" <<'EOF'
 import sqlite3, sys
 try:
-    db = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True, timeout=5)
-    found = db.execute("select 1 from user limit 1").fetchone()
+    db = sqlite3.connect("file:%s?mode=rw" % sys.argv[1], uri=True, timeout=10)
+    print("yes" if db.execute("select 1 from user limit 1").fetchone() else "no")
 except sqlite3.Error as e:
-    # No table yet means no user. Anything else: do not guess "new".
-    found = "no such table" not in str(e)
-sys.exit(0 if found else 1)
+    # No table yet means no user. Anything else: do not guess.
+    if "no such table" in str(e):
+        print("no")
+    else:
+        print("server-configure: cannot read the Grafana database:", e, file=sys.stderr)
 EOF
+}
+
+# has_users
+# Whether the Grafana database holds a user: "yes", "no" or "unknown".
+# Grafana creates its admin user, with the password of the password file,
+# only in a database without users. It creates the database some time before
+# that user, so the file alone does not tell, and the admin can have been
+# renamed, so its login does not tell either.
+has_users() {
+  if [ ! -e "$DATA/grafana/grafana.db" ]; then
+    echo no
+    return
+  fi
+  for _ in 1 2 3; do
+    u=$(look_for_users) || u=''
+    if [ -n "$u" ]; then
+      echo "$u"
+      return
+    fi
+    sleep 2
+  done
+  echo unknown
 }
 
 # write_password_file PASSWORD
@@ -267,37 +292,59 @@ write_password_file() {
 # An existing Grafana database keeps the password it has, so it is set there
 # directly. A new one takes it from the password file. The command sets the
 # password of the user with id 1, the admin that Grafana made, whatever its
-# login is now.
+# login is now. It exits with 0 also when it could not change anything, for
+# example because that user is gone, so only its confirmation counts.
 reset_admin_password() {
   printf '%s' "$1" | runuser -u grafana -- sh -c \
     'cd /usr/share/grafana && exec grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini admin reset-admin-password --password-from-stdin' \
-    >/dev/null
+    2>/dev/null | grep 'Admin password changed successfully' >/dev/null
 }
 
-# apply_admin_password SECRET_ID
+# prepare_admin_password SECRET_ID
 # Grafana must never create its admin user with a password that is not in
-# the secret, so while its database has no user a secret that cannot be read
-# is a failure. The unit then keeps Grafana down and tries again until it
-# succeeds. Once the database has users the admin has a password: a secret
-# that cannot be read then costs only the chance to change it, and Grafana
-# starts.
-apply_admin_password() {
-  if ! has_users; then
-    password=$(admin_password "$1" 120) || die "cannot read or fill the secret $1; Grafana waits for it"
+# the secret, so unless its database is known to have users, a secret that
+# cannot be read is a failure. The unit then keeps Grafana down and tries
+# again until it succeeds. Once the database has users the admin has a
+# password: a secret that cannot be read then costs only the chance to
+# change it, and Grafana starts.
+prepare_admin_password() {
+  rm -f "$PASSWORD_IS_CURRENT"
+  users=$(has_users)
+  seconds=120
+  [ "$users" != yes ] || seconds=60
+  if password=$(admin_password "$1" "$seconds"); then
     write_password_file "$password"
+    : >"$PASSWORD_IS_CURRENT"
     return 0
   fi
-  if password=$(admin_password "$1" 60); then
-    write_password_file "$password"
-    reset_admin_password "$password" || warn "could not set the admin password in the Grafana database"
-  else
-    warn "cannot read the secret $1; Grafana keeps the admin password it has"
-    # grafana.ini needs the file to exist. A file from an earlier start
-    # holds the password of the secret and stays. Otherwise the file gets a
-    # value that nobody knows, which Grafana uses only if its database is
-    # removed before the next start of this unit sets the password again.
-    [ -e "$PASSWORD_FILE" ] || write_password_file "$(new_password)"
+  [ "$users" = yes ] || die "cannot read or fill the secret $1; Grafana waits for it"
+  warn "cannot use the secret $1; Grafana keeps the admin password it has"
+  # grafana.ini needs the file to exist. A file from an earlier start holds
+  # the password of the secret and stays. Otherwise the file gets a value
+  # that nobody knows, which Grafana uses only if its database is removed
+  # before the next start of this unit sets the password again.
+  if [ ! -e "$PASSWORD_FILE" ]; then
+    unknown_password=$(new_password)
+    write_password_file "$unknown_password"
   fi
+}
+
+# Runs in a unit of its own that Grafana does not depend on: a password that
+# could not be changed shows as a failed unit, and dashboards and alerts
+# still work.
+configure_password() {
+  [ -e "$PASSWORD_IS_CURRENT" ] ||
+    die "the admin password was not changed: the secret could not be read or was refused"
+  case "$(has_users)" in
+    no) echo "server-configure: Grafana creates its admin user with the password of the secret" ;;
+    yes)
+      password=$(cat "$PASSWORD_FILE")
+      reset_admin_password "$password" ||
+        die "the admin password was not changed: Grafana did not confirm it; is the user with id 1 still an admin?"
+      echo "server-configure: the admin password is the one of the secret"
+      ;;
+    *) die "the admin password was not changed: the Grafana database cannot be read" ;;
+  esac
 }
 
 # --- alert notifications ---------------------------------------------------------
@@ -329,7 +376,7 @@ QDB_OBS_NAME=$name
 EOF
 
   write_notifications "$topic_arn"
-  apply_admin_password "$secret_id"
+  prepare_admin_password "$secret_id"
 
   echo "server-configure: alerts to ${topic_arn:-nowhere}"
 }
@@ -345,5 +392,6 @@ install -d -m 0755 /run/qdb-observability "$RUN"
 case "${1:-}" in
   storage) configure_storage ;;
   grafana) configure_grafana ;;
-  *) die "usage: server-configure storage|grafana" ;;
+  password) configure_password ;;
+  *) die "usage: server-configure storage|grafana|password" ;;
 esac
