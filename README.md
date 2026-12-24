@@ -314,12 +314,17 @@ as `{"username":"admin","password":"..."}`. Only `password` is used:
 `username` can be absent and changes nothing. Any other value is refused,
 and Grafana keeps the password it has. The password is that of the admin
 that Grafana made, the user with id 1, also after its login was changed in
-Grafana. Sign in with the new password afterwards: when Grafana could not
-store it, only the journal of the unit says so.
+Grafana. The password needs at least four characters, no control characters
+and no space at either end. Sign in with the new password afterwards: when
+Grafana could not store it, the unit
+`qdb-observability-grafana-password.service` is failed, its journal says
+why, and Grafana runs with the password it had.
 
 The server reads the secret at every start. On its first boot Grafana waits
-until the password is stored in the secret. Later, when the secret cannot
-be read within a minute, Grafana starts with the password it has.
+until the password is stored in the secret: the boot itself completes, the
+server tries again every half minute, and Grafana starts once it succeeds.
+Later, when the secret cannot be read within a minute, Grafana starts with
+the password it has.
 Prometheus and Loki never wait for the secret.
 
 The instance role can read the current value of the secret, not an earlier
@@ -952,9 +957,10 @@ both stop and start the instance on a user-data change.
 
 The data volume is attached as `/dev/sdf` by both. The image formats it only
 when it is blank and no filesystem carries the label `qdb-obs-data`, mounts
-it by that label, and refuses a volume on which it recognizes anything else.
-Raw data without a known signature looks blank to it, so only ever attach
-the new volume that the deployment creates.
+it by that label, and refuses a volume on which it recognizes anything else,
+as well as a second volume with the same label. Blank means no known
+signature and zeros in the first 64 MiB. Raw data beyond that looks blank to
+it, so only ever attach the new volume that the deployment creates.
 
 Where the two differ is listed at the top of
 `cloudformation/monitoring-server.yaml` and explained there or at its
