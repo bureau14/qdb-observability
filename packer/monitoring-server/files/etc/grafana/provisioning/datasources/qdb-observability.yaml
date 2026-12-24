@@ -2,6 +2,11 @@
 # and alert rules refer to them.
 apiVersion: 1
 
+# The Grafana database outlives the image: a datasource that a later image no
+# longer has here is removed from it, provided that Grafana started at least
+# twice with it: the first start does not record the datasource as removable.
+prune: true
+
 datasources:
   - name: Prometheus
     uid: prometheus
