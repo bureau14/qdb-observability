@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
-"""Shares a directory of small files between the fixture instances through
-one AWS Secrets Manager secret.
+"""Shares small files between the fixture instances through AWS Secrets
+Manager.
 
-    bundle exists SECRET_ID             exit 0 when the secret has a value, 3
-                                        when it has none, any other status
-                                        when that is not known
-    bundle publish SECRET_ID DIRECTORY  store the files of DIRECTORY
-    bundle fetch SECRET_ID DIRECTORY    wait for a value, then write the files
+    bundle exists SECRET_ID                 exit 0 when the secret has a value,
+                                            3 when it is known to have none,
+                                            any other status when neither is
+                                            known
+    bundle publish SECRET_ID FILE...        store the files under their names
+    bundle publish-file SECRET_ID FILE      store the content of one file as it
+                                            is
+    bundle fetch SECRET_ID DIRECTORY NAME...
+                                            wait for a value, then write the
+                                            files with these names
 
 The first node makes the keys of the cluster and publishes them. The other
-instances fetch them. The secret value is a JSON object of file name to
-file content.
+instances fetch them. A bundle is a JSON object of file name to file content.
+Every file is named by the caller, so that a secret holds what its readers
+need and nothing else.
 """
 
 import json
@@ -22,6 +28,9 @@ import time
 
 WAIT_SECONDS = 900
 POLL_SECONDS = 10
+CALL_SECONDS = 60
+NO_VALUE = 3
+EMPTY_ANSWERS = 3
 
 
 def region_of(secret_id):
@@ -29,85 +38,123 @@ def region_of(secret_id):
 
 
 def aws(secret_id, *args):
-    return subprocess.run(
-        ["aws", "secretsmanager", *args, "--region", region_of(secret_id), "--secret-id", secret_id],
-        capture_output=True,
-        text=True,
-    )
+    """The parsed answer of one bounded call. RuntimeError when it failed."""
+    try:
+        r = subprocess.run(
+            [
+                "aws", "secretsmanager", *args,
+                "--region", region_of(secret_id), "--secret-id", secret_id, "--output", "json",
+                "--cli-connect-timeout", "5", "--cli-read-timeout", "10",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=CALL_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{args[0]} took more than {CALL_SECONDS}s") from None
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip())
+    return json.loads(r.stdout)
 
 
 def read_value(secret_id):
-    """The secret value, or None when the secret has no value yet."""
-    r = aws(secret_id, "get-secret-value", "--query", "SecretString", "--output", "text")
-    if r.returncode == 0:
-        return r.stdout
-    if "ResourceNotFoundException" in r.stderr:
-        return None
-    raise RuntimeError(r.stderr.strip())
+    return aws(secret_id, "get-secret-value")["SecretString"]
 
 
-def wait_for_value(secret_id):
-    deadline = time.monotonic() + WAIT_SECONDS
-    while time.monotonic() < deadline:
-        try:
-            v = read_value(secret_id)
-            if v is not None:
-                return v
-        except RuntimeError as e:
-            # The instance role can take a moment to become usable.
-            print(f"bundle: {e}", file=sys.stderr)
-        time.sleep(POLL_SECONDS)
-    raise SystemExit(f"bundle: {secret_id} has no value after {WAIT_SECONDS}s")
-
-
-def read_files(directory):
-    return {p.name: p.read_text() for p in sorted(pathlib.Path(directory).iterdir()) if p.is_file()}
-
-
-def write_files(directory, files):
-    d = pathlib.Path(directory)
-    d.mkdir(parents=True, exist_ok=True)
-    for name, content in files.items():
-        p = d / pathlib.Path(name).name
-        p.touch(mode=0o600)
-        p.write_text(content)
-
-
-NO_VALUE = 3
-
-
-def exists(secret_id):
-    """A failed call is tried again: "no value" must never be a guess, because
-    the first node answers it by making new keys. Its exit status is one that
-    a crash of this program cannot produce."""
-    deadline = time.monotonic() + WAIT_SECONDS
-    while time.monotonic() < deadline:
-        try:
-            return 0 if read_value(secret_id) is not None else NO_VALUE
-        except RuntimeError as e:
-            print(f"bundle: {e}", file=sys.stderr)
-        time.sleep(POLL_SECONDS)
-    return 2
-
-
-def publish(secret_id, directory):
+def write_value(secret_id, value):
     # The value holds private keys. It goes through a file that only this
     # user can read, because every local process can read a command line.
     with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
-        json.dump(read_files(directory), f)
+        f.write(value)
         f.flush()
-        r = aws(secret_id, "put-secret-value", "--secret-string", f"file://{f.name}")
-    if r.returncode != 0:
-        raise SystemExit(f"bundle: {r.stderr.strip()}")
+        aws(secret_id, "put-secret-value", "--secret-string", f"file://{f.name}")
+
+
+def has_value(secret_id):
+    """Asks for the secret itself. A read of the value cannot tell a secret
+    without a value from one that is not visible yet: both answer
+    ResourceNotFoundException."""
+    secret = aws(secret_id, "describe-secret")
+    if "DeletedDate" in secret:
+        raise RuntimeError(f"{secret_id} is being deleted")
+    return bool(secret.get("VersionIdsToStages"))
+
+
+def attempts():
+    """One round per poll until the time is up."""
+    deadline = time.monotonic() + WAIT_SECONDS
+    while time.monotonic() < deadline:
+        yield
+        time.sleep(POLL_SECONDS)
+
+
+def report(error):
+    # Often passing: the instance role can take a moment to become usable.
+    print(f"bundle: {error}", file=sys.stderr, flush=True)
+
+
+def exists(secret_id):
+    """"No value" must never be a guess, because the first node answers it by
+    making new keys. Secrets Manager is eventually consistent, so it takes
+    several answers in a row, and a failed call starts the count again. The
+    exit status is one that a crash of this program cannot produce."""
+    empty = 0
+    for _ in attempts():
+        try:
+            if has_value(secret_id):
+                return 0
+            empty += 1
+        except RuntimeError as e:
+            report(e)
+            empty = 0
+        if empty == EMPTY_ANSWERS:
+            return NO_VALUE
+    return 2
+
+
+def store(secret_id, value):
+    """Done only when the value reads back, so it is safe to run again."""
+    for _ in attempts():
+        try:
+            if has_value(secret_id) and read_value(secret_id) == value:
+                return 0
+            write_value(secret_id, value)
+        except RuntimeError as e:
+            report(e)
+    raise SystemExit(f"bundle: could not store {secret_id} within {WAIT_SECONDS}s")
+
+
+def publish(secret_id, *files):
+    paths = [pathlib.Path(f) for f in files]
+    return store(secret_id, json.dumps({p.name: p.read_text() for p in paths}))
+
+
+def publish_file(secret_id, file):
+    return store(secret_id, pathlib.Path(file).read_text())
+
+
+def wait_for_value(secret_id):
+    for _ in attempts():
+        try:
+            return read_value(secret_id)
+        except RuntimeError as e:
+            report(e)
+    raise SystemExit(f"bundle: {secret_id} has no value after {WAIT_SECONDS}s")
+
+
+def fetch(secret_id, directory, *names):
+    files = json.loads(wait_for_value(secret_id))
+    missing = [n for n in names if not files.get(n)]
+    if missing:
+        raise SystemExit(f"bundle: {secret_id} does not hold {', '.join(missing)}")
+    for n in names:
+        p = pathlib.Path(directory) / n
+        p.touch(mode=0o600)
+        p.write_text(files[n])
     return 0
 
 
-def fetch(secret_id, directory):
-    write_files(directory, json.loads(wait_for_value(secret_id)))
-    return 0
-
-
-COMMANDS = {"exists": exists, "publish": publish, "fetch": fetch}
+COMMANDS = {"exists": exists, "publish": publish, "publish-file": publish_file, "fetch": fetch}
 
 if __name__ == "__main__":
     if len(sys.argv) < 3 or sys.argv[1] not in COMMANDS:

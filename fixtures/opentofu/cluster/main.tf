@@ -2,8 +2,10 @@
 # one REST instance with a small workload, all of which push their metrics
 # and logs to a monitoring server.
 #
-# Changing where they push replaces the instances, and with them the data of
-# the cluster.
+# WARNING: the database lives on the root volumes of the nodes. Every change
+# of an image, of the instance user-data (the name, the node count, where the
+# instances push) or of a secret replaces nodes and destroys their data
+# without a further question. That is fine for a fixture and for nothing else.
 
 data "aws_partition" "current" {}
 
@@ -24,8 +26,11 @@ locals {
 
 ## Security group
 
-# The fixture instances talk to each other without limits and accept nothing
-# from anyone else. Operators come in through Session Manager.
+# WARNING, do not copy these two rules to a real deployment: the fixture
+# instances reach each other on every port and protocol, and everything on
+# the internet. A real cluster admits the ports it uses, from the hosts that
+# use them. Nobody else is admitted here; operators come in through Session
+# Manager.
 resource "aws_security_group" "cluster" {
   name_prefix = "${var.name}-cluster-"
   description = "QuasarDB observability fixture"
@@ -54,17 +59,35 @@ resource "aws_vpc_security_group_egress_rule" "all" {
 
 ## Secrets
 
-# Both are created empty. Node 1 makes the keys at its first boot and stores
-# them here, so no key is in the state or in user-data.
+# One secret per kind of reader. All are created empty. Node 1 makes the keys
+# at its first boot and stores them here, so no key is in the state or in
+# user-data.
+#
+# WARNING: with a recovery window of 0 days a deleted secret is gone at once.
+# That lets a fixture be destroyed and made again; keep the default window for
+# keys that matter.
 
-resource "aws_secretsmanager_secret" "bundle" {
-  name_prefix             = "${var.name}-cluster-keys-"
-  description             = "Keys of the QuasarDB observability fixture cluster"
+# The cluster's private key, its public key, the user list and the monitoring
+# user's key.
+resource "aws_secretsmanager_secret" "node_keys" {
+  name_prefix             = "${var.name}-node-keys-"
+  description             = "Keys that the QuasarDB nodes of the observability fixture need"
   recovery_window_in_days = 0
 
-  tags = merge(var.tags, { Name = "${var.name}-cluster-keys" })
+  tags = merge(var.tags, { Name = "${var.name}-node-keys" })
 }
 
+# The cluster's public key and the keys of the users qdb_rest and workload.
+resource "aws_secretsmanager_secret" "client_keys" {
+  name_prefix             = "${var.name}-client-keys-"
+  description             = "Keys that the REST instance of the observability fixture needs"
+  recovery_window_in_days = 0
+
+  tags = merge(var.tags, { Name = "${var.name}-client-keys" })
+}
+
+# Only the monitoring user's key, in the form that the node component of
+# qdb-observability reads.
 resource "aws_secretsmanager_secret" "monitoring_user" {
   name_prefix             = "${var.name}-monitoring-user-"
   description             = "Key of the QuasarDB monitoring user of the observability fixture"
@@ -87,45 +110,85 @@ data "aws_iam_policy_document" "assume_role" {
   }
 }
 
-# One role for all fixture instances. Only node 1 writes the secrets.
-data "aws_iam_policy_document" "fixture" {
+# Node 1 makes the keys, so it alone may write. DescribeSecret tells it
+# whether a secret is still empty.
+data "aws_iam_policy_document" "first_node" {
   statement {
-    sid = "ReadWriteFixtureSecrets"
+    sid = "PublishFixtureKeys"
     actions = [
+      "secretsmanager:DescribeSecret",
       "secretsmanager:GetSecretValue",
       "secretsmanager:PutSecretValue",
     ]
     resources = [
-      aws_secretsmanager_secret.bundle.arn,
+      aws_secretsmanager_secret.node_keys.arn,
+      aws_secretsmanager_secret.client_keys.arn,
       aws_secretsmanager_secret.monitoring_user.arn,
     ]
   }
 }
 
+data "aws_iam_policy_document" "other_node" {
+  statement {
+    sid     = "ReadNodeKeys"
+    actions = ["secretsmanager:GetSecretValue"]
+    resources = [
+      aws_secretsmanager_secret.node_keys.arn,
+      aws_secretsmanager_secret.monitoring_user.arn,
+    ]
+  }
+}
+
+data "aws_iam_policy_document" "rest" {
+  statement {
+    sid       = "ReadClientKeys"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [aws_secretsmanager_secret.client_keys.arn]
+  }
+}
+
+# One role for each kind of instance.
+locals {
+  role_policies = {
+    first-node = data.aws_iam_policy_document.first_node.json
+    other-node = data.aws_iam_policy_document.other_node.json
+    rest       = data.aws_iam_policy_document.rest.json
+  }
+}
+
 resource "aws_iam_role" "fixture" {
-  name_prefix        = "${substr(var.name, 0, 29)}-fixture-"
-  description        = "Role of the QuasarDB observability fixture instances"
+  for_each = local.role_policies
+
+  # A role's name prefix holds at most 38 characters.
+  name_prefix        = "${substr(var.name, 0, 26)}-${each.key}-"
+  description        = "Role of the QuasarDB observability fixture (${each.key})"
   assume_role_policy = data.aws_iam_policy_document.assume_role.json
 
-  tags = merge(var.tags, { Name = "${var.name}-fixture" })
+  tags = merge(var.tags, { Name = "${var.name}-${each.key}" })
 }
 
 resource "aws_iam_role_policy" "fixture" {
+  for_each = local.role_policies
+
   name   = "fixture"
-  role   = aws_iam_role.fixture.id
-  policy = data.aws_iam_policy_document.fixture.json
+  role   = aws_iam_role.fixture[each.key].id
+  policy = each.value
 }
 
 resource "aws_iam_role_policy_attachment" "ssm" {
-  role       = aws_iam_role.fixture.name
+  for_each = local.role_policies
+
+  role       = aws_iam_role.fixture[each.key].name
   policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonSSMManagedEC2InstanceDefaultPolicy"
 }
 
 resource "aws_iam_instance_profile" "fixture" {
-  name_prefix = "${substr(var.name, 0, 29)}-fixture-"
-  role        = aws_iam_role.fixture.name
+  for_each = local.role_policies
 
-  tags = merge(var.tags, { Name = "${var.name}-fixture" })
+  name_prefix = "${substr(var.name, 0, 26)}-${each.key}-"
+  role        = aws_iam_role.fixture[each.key].name
+
+  tags = merge(var.tags, { Name = "${var.name}-${each.key}" })
 }
 
 ## qdbd nodes
@@ -147,16 +210,18 @@ resource "aws_instance" "node" {
 
   ami                  = var.qdbd_ami_id
   instance_type        = var.instance_type
-  iam_instance_profile = aws_iam_instance_profile.fixture.name
+  iam_instance_profile = aws_iam_instance_profile.fixture[count.index == 0 ? "first-node" : "other-node"].name
 
+  # Only node 1 is told of the secrets that it alone fills.
   user_data_replace_on_change = true
   user_data                   = <<-EOT
     #cloud-config
     write_files:
       - path: /etc/qdb-fixture/fixture.env
         content: |
-          FIXTURE_BUNDLE_SECRET_ID=${aws_secretsmanager_secret.bundle.arn}
-          FIXTURE_MONITORING_SECRET_ID=${aws_secretsmanager_secret.monitoring_user.arn}
+          FIXTURE_NODE_SECRET_ID=${aws_secretsmanager_secret.node_keys.arn}
+          FIXTURE_CLIENT_SECRET_ID=${count.index == 0 ? aws_secretsmanager_secret.client_keys.arn : ""}
+          FIXTURE_MONITORING_SECRET_ID=${count.index == 0 ? aws_secretsmanager_secret.monitoring_user.arn : ""}
           FIXTURE_NODE_INDEX=${count.index + 1}
           FIXTURE_NODE_COUNT=${var.node_count}
           FIXTURE_SEED=${count.index == 0 ? "" : local.node_addresses[0]}
@@ -207,7 +272,7 @@ resource "aws_network_interface" "rest" {
 resource "aws_instance" "rest" {
   ami                  = var.rest_ami_id
   instance_type        = var.instance_type
-  iam_instance_profile = aws_iam_instance_profile.fixture.name
+  iam_instance_profile = aws_iam_instance_profile.fixture["rest"].name
 
   user_data_replace_on_change = true
   user_data                   = <<-EOT
@@ -215,7 +280,7 @@ resource "aws_instance" "rest" {
     write_files:
       - path: /etc/qdb-fixture/fixture.env
         content: |
-          FIXTURE_BUNDLE_SECRET_ID=${aws_secretsmanager_secret.bundle.arn}
+          FIXTURE_CLIENT_SECRET_ID=${aws_secretsmanager_secret.client_keys.arn}
           FIXTURE_CLUSTER_URI=${local.cluster_uri}
       - path: /etc/qdb-observability/node.env
         content: |
