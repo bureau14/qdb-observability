@@ -92,9 +92,10 @@ resource "aws_security_group" "server" {
 }
 
 # Membership is the permission: whoever carries this group may write metrics
-# and logs. The two ports have no authentication and also serve the query and
-# admin APIs, so a member can read everything that is stored and may be able to
-# delete logs.
+# and logs. The two ports have no authentication and serve more than the push
+# APIs: a member can also read everything that is stored, and can call the
+# operational endpoints of Loki, which flush it or shut its ingester down. It
+# cannot delete logs, because the image disables the delete API of Loki.
 # The group has no rules of its own, so attaching it to a QuasarDB node opens
 # nothing on that node and widens none of its egress. The empty lists make
 # Terraform remove any rule that is added by hand. The server group must not
