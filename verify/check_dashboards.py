@@ -9,13 +9,12 @@ and every query of every panel runs through Grafana's own query endpoint.
 
 The password comes from --password-file or from GRAFANA_PASSWORD.
 
-A panel passes when at least one of its queries returns a value that is not
-null and none of them fails. A query without data beside one that has some is
-named on the panel's line.
+A panel passes when every query it shows returns a value that is not null.
+The panels in MAY_BE_EMPTY may also return nothing. A query or a template
+variable that fails always counts.
 
-Exit status: 0 when at least one panel was checked and all of them passed,
-1 when a panel did not pass or there was nothing to check, 2 when the check
-could not run.
+Exit status: 0 when every panel of every dashboard passed, 1 when something
+did not pass or there was nothing to check, 2 when the check could not run.
 """
 
 import argparse
@@ -32,7 +31,16 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
-PASS, NO_DATA, ERROR, SKIPPED = "PASS", "NO DATA", "ERROR", "SKIPPED"
+PASS, EMPTY, NO_DATA, ERROR, SKIPPED = "PASS", "EMPTY", "NO DATA", "ERROR", "SKIPPED"
+
+# Panels without data on a healthy cluster that logged no warning and no
+# error: uid of the dashboard, title of the panel. They are reported as EMPTY.
+MAY_BE_EMPTY = {
+    ("qdb-cluster-overview", "QuasarDB errors and warnings"),
+    ("qdb-logs", "Hosts and sources with the most warnings and errors"),
+    ("qdb-logs", "Warnings and errors"),
+    ("qdb-rest-api", "Warnings, errors and failed queries"),
+}
 
 # Panel types that never run a query, with the reason that is printed.
 QUERYLESS_PANELS = {
@@ -801,8 +809,13 @@ def panel_result(title: str, kind: str, status: str, message: str = "") -> Dict[
 
 
 def combine_status(outcomes: List[Outcome]) -> str:
+    """The worst status of the queries. A panel that shows none has no data."""
     found = {o.status for o in outcomes}
-    return next((s for s in (ERROR, PASS, NO_DATA) if s in found), NO_DATA)
+    return next((s for s in (ERROR, NO_DATA, EMPTY, PASS) if s in found), NO_DATA)
+
+
+def accept_empty(o: Outcome) -> Outcome:
+    return o._replace(status=EMPTY, message="no data, as on a quiet cluster") if o.status == NO_DATA else o
 
 
 def summarize_outcomes(title: str, kind: str, outcomes: List[Outcome]) -> Dict[str, Any]:
@@ -824,6 +837,7 @@ def check_panel(
     panels: List[Panel],
     env: Env,
     t: TimeRange,
+    may_be_empty: bool,
 ) -> Dict[str, Any]:
     kind = panel.get("type") or "unknown"
     title = display_title(panel.get("title") or f"(untitled, id {panel.get('id')})", env)
@@ -833,7 +847,9 @@ def check_panel(
         return panel_result(title, kind, ERROR, "library panels are not supported")
     try:
         shown = with_shared_targets(panel, panels)
-        return summarize_outcomes(title, kind, check_targets(request, sources, shown, env, t))
+        outcomes = check_targets(request, sources, shown, env, t)
+        accepted = [accept_empty(o) for o in outcomes] if may_be_empty else outcomes
+        return summarize_outcomes(title, kind, accepted)
     except CheckError as e:
         return panel_result(title, kind, ERROR, str(e))
 
@@ -871,7 +887,9 @@ def check_dashboard(
         "variables": {name: ", ".join(v.values) for name, v in env.items()},
         "variable_errors": {name: v.error for name, v in env.items() if v.error},
         "panels": [
-            check_panel(request, sources, p, panels, scope, t)
+            check_panel(
+                request, sources, p, panels, scope, t, (d["uid"], p.get("title")) in MAY_BE_EMPTY
+            )
             for p, repeats in walked
             for scope in repeat_scopes(repeats, env)
         ],
@@ -879,14 +897,15 @@ def check_dashboard(
 
 
 def count_statuses(panels: List[Dict[str, Any]]) -> Dict[str, int]:
-    counts = {s: sum(p["status"] == s for p in panels) for s in (PASS, NO_DATA, ERROR, SKIPPED)}
+    statuses = (PASS, EMPTY, NO_DATA, ERROR, SKIPPED)
+    counts = {s: sum(p["status"] == s for p in panels) for s in statuses}
     return {"checked": len(panels) - counts[SKIPPED], **counts}
 
 
 def is_ok(d: Dict[str, Any]) -> bool:
     """A dashboard without a single passing panel is not ok."""
     c = count_statuses(d["panels"])
-    return c[PASS] > 0 and c["checked"] == c[PASS] and not d["variable_errors"]
+    return c[PASS] > 0 and c["checked"] == c[PASS] + c[EMPTY] and not d["variable_errors"]
 
 
 def build_report(folder: str, dashboards: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -904,8 +923,8 @@ def build_report(folder: str, dashboards: List[Dict[str, Any]]) -> Dict[str, Any
 
 def format_counts(c: Dict[str, int]) -> str:
     return (
-        f"{c['checked']} checked, {c[PASS]} passed, {c[NO_DATA]} without data, "
-        f"{c[ERROR]} with an error, {c[SKIPPED]} skipped"
+        f"{c['checked']} checked, {c[PASS]} passed, {c[EMPTY]} empty as allowed, "
+        f"{c[NO_DATA]} without data, {c[ERROR]} with an error, {c[SKIPPED]} skipped"
     )
 
 
