@@ -1,0 +1,34 @@
+# Account-specific values live in local variable files, never in git.
+*.tfvars
+!*.tfvars.example
+*.auto.pkrvars.hcl
+*.pkrvars.hcl
+!*.pkrvars.hcl.example
+*.tfvars.json
+*.pkrvars.json
+*.auto.pkrvars.json
+params.local.*
+*.local.*
+
+# The settings of a node and the keys of QuasarDB users.
+node.env
+!packer/monitoring-server/files/etc/qdb-observability/node.env
+*.key
+
+# Tool state
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+packer_cache/
+packer-manifest.json
+crash.log
+
+# Python
+.env/
+__pycache__/
+*.pyc
+
+.DS_Store

@@ -1,0 +1,91 @@
+// Loaded on a host that runs qdb_rest: its /metrics endpoint and its log.
+
+// --- metrics ------------------------------------------------------------------
+//
+// qdb_rest serves /metrics without a token on its HTTPS listener. Without a
+// configured certificate it makes a self-signed one at each start, so the
+// certificate is not verified. The request never leaves the host.
+
+prometheus.scrape "rest" {
+  targets = [{
+    __address__ = sys.env("QDB_OBS_REST_METRICS_ADDRESS"),
+    cluster     = sys.env("QDB_OBS_CLUSTER"),
+    instance    = sys.env("QDB_OBS_HOST"),
+  }]
+  job_name        = "qdb_rest"
+  scheme          = sys.env("QDB_OBS_REST_METRICS_SCHEME")
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.server.receiver]
+
+  tls_config {
+    insecure_skip_verify = true
+  }
+}
+
+// --- log ------------------------------------------------------------------------
+//
+// qdb_rest logs JSON lines to stdout: {"time": ..., "level": "INFO", "msg": ...}.
+// The unit of the package appends stdout to a file. A unit that leaves
+// stdout alone sends it to the journal. Both are followed: systemd sends the
+// output of a unit to one of the two, so no line arrives twice. Of the
+// journal, only the last 12 hours are read when Alloy starts.
+
+local.file_match "rest" {
+  path_targets = [
+    {__path__ = sys.env("QDB_OBS_REST_LOG"), source = "qdb_rest"},
+  ]
+}
+
+loki.source.file "rest" {
+  targets    = local.file_match.rest.targets
+  forward_to = [loki.process.rest.receiver]
+}
+
+loki.source.journal "rest" {
+  matches    = "_SYSTEMD_UNIT=qdb_rest.service"
+  max_age    = "12h"
+  labels     = {source = "qdb_rest"}
+  forward_to = [loki.process.rest.receiver]
+}
+
+loki.process "rest" {
+  forward_to = [loki.write.server.receiver]
+
+  stage.json {
+    expressions = {
+      ts    = "time",
+      level = "level",
+    }
+  }
+
+  stage.timestamp {
+    source            = "ts"
+    format            = "RFC3339Nano"
+    action_on_failure = "skip"
+  }
+
+  // A text that is no level becomes "unknown", as for qdbd.
+  stage.template {
+    source   = "level"
+    template = `{{ if .Value }}{{ $l := ToLower .Value }}{{ if eq $l "warn" "warning" }}warning{{ else if eq $l "trace" "debug" "info" "error" "fatal" "panic" "critical" }}{{ $l }}{{ else }}unknown{{ end }}{{ else }}unknown{{ end }}`
+  }
+
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+
+  // The journal source adds the name of its component as a job.
+  stage.label_drop {
+    values = ["job"]
+  }
+
+  // Loki refuses a longer entry (256 KB by default) as a whole.
+  stage.truncate {
+    rule {
+      limit  = "250KiB"
+      suffix = " [truncated]"
+    }
+  }
+}
