@@ -42,6 +42,12 @@ install_node_component() {
   bash "$BUILD_DIR/node/install.sh"
 }
 
+# The two workloads run as this user. rest-configure gives it the workload
+# key, and the keys of qdb_rest stay with the user qdb.
+create_workload_user() {
+  adduser --system --group --no-create-home --home /nonexistent --shell /usr/sbin/nologin qdbworkload
+}
+
 install_fixture() {
   # awscli: the fixture reads the keys of the cluster from Secrets Manager.
   apt-get install -y -q --no-install-recommends awscli python3
@@ -56,4 +62,5 @@ install_fixture() {
 install_quasardb
 reset_quasardb
 install_node_component
+create_workload_user
 install_fixture
