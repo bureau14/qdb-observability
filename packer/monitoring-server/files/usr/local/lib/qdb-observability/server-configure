@@ -16,7 +16,7 @@
 set -eu
 
 SETTINGS=/etc/qdb-observability/server.env
-SHARE=/usr/local/share/qdb-observability/grafana
+SHARE=/usr/local/share/qdb-observability
 RUN=/run/qdb-observability/server
 DATA=/var/lib/observability
 NOTIFICATIONS=/etc/grafana/provisioning/alerting/notifications.yaml
@@ -90,7 +90,7 @@ configure_storage() {
   data_directory loki loki nogroup
   data_directory grafana grafana grafana
 
-  echo "QDB_OBS_METRICS_RETENTION=${metrics_days}d" >"$RUN/prometheus.env"
+  sed "s|@METRICS_RETENTION@|${metrics_days}d|" "$SHARE/prometheus/prometheus.yml" >"$RUN/prometheus.yml"
   echo "QDB_OBS_LOGS_RETENTION=$((logs_days * 24))h" >"$RUN/loki.env"
 
   echo "server-configure: metrics kept ${metrics_days}d, logs kept ${logs_days}d"
@@ -354,9 +354,9 @@ configure_password() {
 # setting is removed again.
 write_notifications() {
   if [ -n "$1" ]; then
-    sed -e "s|@TOPIC_ARN@|$1|" -e "s|@REGION@|$(region_of "$1")|" "$SHARE/notifications-sns.yaml" >"$NOTIFICATIONS"
+    sed -e "s|@TOPIC_ARN@|$1|" -e "s|@REGION@|$(region_of "$1")|" "$SHARE/grafana/notifications-sns.yaml" >"$NOTIFICATIONS"
   else
-    cp "$SHARE/notifications-none.yaml" "$NOTIFICATIONS"
+    cp "$SHARE/grafana/notifications-none.yaml" "$NOTIFICATIONS"
   fi
   chown root:grafana "$NOTIFICATIONS"
   chmod 0640 "$NOTIFICATIONS"

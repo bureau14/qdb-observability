@@ -1,0 +1,21 @@
+# The configuration of Prometheus. server-configure fills in the retention at
+# every boot and writes the result to
+# /run/qdb-observability/server/prometheus.yml.
+#
+# Prometheus scrapes nothing. Every sample arrives through the remote-write
+# receiver, pushed by Grafana Alloy on the nodes and on this server itself.
+# The receiver is a command line flag in prometheus.service.
+
+global:
+  # Only used by rule evaluation, of which there is none: alert rules are
+  # evaluated by Grafana.
+  evaluation_interval: 1m
+
+storage:
+  tsdb:
+    # A node that was cut off sends what it buffered once it is back, while
+    # the other nodes are already ahead. Alloy buffers for about two hours. A
+    # sample older than this window is refused and lost.
+    out_of_order_time_window: 3h
+    retention:
+      time: @METRICS_RETENTION@
