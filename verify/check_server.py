@@ -272,10 +272,13 @@ def check_qdbd_nodes(get, expected, cluster):
 
 def check_rest(get, cluster):
     up = nodes_up(get, "up", job="qdb_rest", cluster=cluster)
-    counts = fresh("qdb_rest_http_request_duration_seconds_count" + selector(cluster=cluster), NODE_SCRAPE_S)
-    requests = prometheus(get, f"sum({counts})")
+    metric = "qdb_rest_http_request_duration_seconds_count"
+    counts = fresh(metric + selector(cluster=cluster), NODE_SCRAPE_S)
+    # Only answered requests count: a workload whose every query fails is no proof.
+    answered = fresh(metric + '{code=~"2.."}', NODE_SCRAPE_S)
+    requests = prometheus(get, f"sum({counts} and {answered})")
     ok = bool(up) and bool(requests) and requests[0][1] > 0
-    return ok, f"up for {up}; requests counted: {requests[0][1] if requests else 'none'}"
+    return ok, f"up for {up}; successful requests counted: {requests[0][1] if requests else 'none'}"
 
 
 def cluster_of_source(source, cluster):
