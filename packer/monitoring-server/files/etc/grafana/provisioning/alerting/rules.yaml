@@ -30,6 +30,11 @@
 # The label "category" separates what the alerts are about, for a
 # notification policy or a silence: availability, database, rest, host, log,
 # monitoring.
+#
+# The annotations __dashboardUid__ and __panelId__ put a link to the panel in
+# the notification. The dashboardUid and panelId fields of a rule do not. The
+# link opens the panel with the first cluster and host of the lists, so the
+# ones of the alert may have to be selected.
 apiVersion: 1
 
 # Grafana keeps its rules in a database on the data volume, so a rule that
@@ -53,12 +58,12 @@ groups:
         for: 1m
         noDataState: KeepLast
         execErrState: Error
-        dashboardUid: qdb-cluster-overview
-        panelId: 10
         labels:
           severity: critical
           category: availability
         annotations:
+          __dashboardUid__: qdb-cluster-overview
+          __panelId__: "10"
           summary: "QuasarDB node {{ $labels.instance }} of cluster {{ $labels.cluster }} is down"
           description: >-
             Observed: {{ $values.A.Value }}, where 1 is up. Either qdbd does not answer, or the collector cannot read it,
@@ -93,12 +98,12 @@ groups:
         for: 2m
         noDataState: KeepLast
         execErrState: Error
-        dashboardUid: qdb-node
-        panelId: 41
         labels:
           severity: critical
           category: availability
         annotations:
+          __dashboardUid__: qdb-node
+          __panelId__: "41"
           summary: "Host {{ $labels.instance }} of cluster {{ $labels.cluster }} stopped reporting"
           description: >-
             Observed: {{ $values.A.Value }}, where 1 is reporting. The host reported during the last day, and now sends no
@@ -130,12 +135,12 @@ groups:
         for: 1m
         noDataState: KeepLast
         execErrState: Error
-        dashboardUid: qdb-rest-api
-        panelId: 2
         labels:
           severity: critical
           category: availability
         annotations:
+          __dashboardUid__: qdb-rest-api
+          __panelId__: "2"
           summary: "The REST API on {{ $labels.instance }} of cluster {{ $labels.cluster }} is down"
           description: >-
             Observed: {{ $values.A.Value }}, where 1 is up. qdb_rest does not answer its metrics endpoint, or the host
@@ -168,12 +173,12 @@ groups:
         noDataState: KeepLast
         missing_series_evals_to_resolve: 2880
         execErrState: Error
-        dashboardUid: qdb-rest-api
-        panelId: 8
         labels:
           severity: critical
           category: rest
         annotations:
+          __dashboardUid__: qdb-rest-api
+          __panelId__: "8"
           summary: "The REST API on {{ $labels.instance }} stopped calling cluster {{ $labels.cluster }}"
           description: >-
             Observed: {{ $values.A.Value }}, where 1 is an open circuit breaker. The calls of qdb_rest to the cluster keep
@@ -209,12 +214,12 @@ groups:
         noDataState: KeepLast
         missing_series_evals_to_resolve: 1440
         execErrState: Error
-        dashboardUid: qdb-node
-        panelId: 6
         labels:
           severity: warning
           category: database
         annotations:
+          __dashboardUid__: qdb-node
+          __panelId__: "6"
           summary: "Node {{ $labels.instance }} of cluster {{ $labels.cluster }} has few free sessions"
           description: >-
             Observed: {{ humanizePercentage $values.A.Value }} of the sessions of the node are in use, more than 90%. At 100%
@@ -245,12 +250,12 @@ groups:
         noDataState: KeepLast
         missing_series_evals_to_resolve: 1440
         execErrState: Error
-        dashboardUid: qdb-node
-        panelId: 11
         labels:
           severity: warning
           category: database
         annotations:
+          __dashboardUid__: qdb-node
+          __panelId__: "11"
           summary: "Node {{ $labels.instance }} of cluster {{ $labels.cluster }} fails more than 5% of its requests"
           description: >-
             Observed: {{ humanizePercentage $values.A.Value }} of the requests of the last five minutes failed, all users
@@ -287,12 +292,12 @@ groups:
         noDataState: KeepLast
         missing_series_evals_to_resolve: 1440
         execErrState: Error
-        dashboardUid: qdb-node
-        panelId: 8
         labels:
           severity: critical
           category: database
         annotations:
+          __dashboardUid__: qdb-node
+          __panelId__: "8"
           summary: "RocksDB on {{ $labels.instance }} of cluster {{ $labels.cluster }} reports background errors"
           description: >-
             Observed: {{ $values.A.Value }}. Any value above 0 means that a flush or a compaction failed since qdbd started;
@@ -323,12 +328,12 @@ groups:
         noDataState: KeepLast
         missing_series_evals_to_resolve: 1440
         execErrState: Error
-        dashboardUid: qdb-node
-        panelId: 25
         labels:
           severity: warning
           category: database
         annotations:
+          __dashboardUid__: qdb-node
+          __panelId__: "25"
           summary: "RocksDB on {{ $labels.instance }} of cluster {{ $labels.cluster }} delays writes"
           description: >-
             Observed: writes are limited to {{ humanize1024 $values.A.Value }}B/s. Compaction or the flush of the memtables
@@ -360,12 +365,12 @@ groups:
         noDataState: KeepLast
         missing_series_evals_to_resolve: 1440
         execErrState: Error
-        dashboardUid: qdb-node
-        panelId: 9
         labels:
           severity: warning
           category: database
         annotations:
+          __dashboardUid__: qdb-node
+          __panelId__: "9"
           summary: "The license of cluster {{ $labels.cluster }} expires in less than 30 days"
           description: >-
             Observed: {{ $values.A.Value }} days left on node {{ $labels.instance }}.
@@ -394,12 +399,12 @@ groups:
         noDataState: KeepLast
         missing_series_evals_to_resolve: 1440
         execErrState: Error
-        dashboardUid: qdb-rest-api
-        panelId: 13
         labels:
           severity: warning
           category: rest
         annotations:
+          __dashboardUid__: qdb-rest-api
+          __panelId__: "13"
           summary: "The REST API on {{ $labels.instance }} of cluster {{ $labels.cluster }} answers more than 5% of its requests with a 5xx status"
           description: >-
             Observed: {{ humanizePercentage $values.A.Value }} of the answers of the last five minutes had a 5xx status.
@@ -436,12 +441,12 @@ groups:
         noDataState: KeepLast
         missing_series_evals_to_resolve: 1440
         execErrState: Error
-        dashboardUid: qdb-rest-api
-        panelId: 14
         labels:
           severity: warning
           category: rest
         annotations:
+          __dashboardUid__: qdb-rest-api
+          __panelId__: "14"
           summary: "The REST API on {{ $labels.instance }} of cluster {{ $labels.cluster }} takes more than 5 seconds per request"
           description: >-
             Observed: {{ humanizeDuration $values.A.Value }} per request, the average of the last five minutes.
@@ -475,12 +480,12 @@ groups:
         noDataState: KeepLast
         missing_series_evals_to_resolve: 1440
         execErrState: Error
-        dashboardUid: qdb-rest-api
-        panelId: 27
         labels:
           severity: warning
           category: rest
         annotations:
+          __dashboardUid__: qdb-rest-api
+          __panelId__: "27"
           summary: "The REST API on {{ $labels.instance }} of cluster {{ $labels.cluster }} has few free sessions"
           description: >-
             Observed: {{ humanizePercentage $values.A.Value }} of the sessions that qdb_rest allows itself are in use, more
@@ -520,12 +525,12 @@ groups:
         noDataState: KeepLast
         missing_series_evals_to_resolve: 1440
         execErrState: Error
-        dashboardUid: qdb-node
-        panelId: 51
         labels:
           severity: warning
           category: host
         annotations:
+          __dashboardUid__: qdb-node
+          __panelId__: "51"
           summary: "{{ $labels.mountpoint }} on {{ $labels.instance }} of cluster {{ $labels.cluster }} has less than 15% free"
           description: >-
             Observed: {{ humanizePercentage $values.A.Value }} of the filesystem is free.
@@ -560,12 +565,12 @@ groups:
         noDataState: KeepLast
         missing_series_evals_to_resolve: 1440
         execErrState: Error
-        dashboardUid: qdb-node
-        panelId: 51
         labels:
           severity: critical
           category: host
         annotations:
+          __dashboardUid__: qdb-node
+          __panelId__: "51"
           summary: "{{ $labels.mountpoint }} on {{ $labels.instance }} of cluster {{ $labels.cluster }} has less than 5% free"
           description: >-
             Observed: {{ humanizePercentage $values.A.Value }} of the filesystem is free. A database node that runs out of
@@ -599,12 +604,12 @@ groups:
         noDataState: KeepLast
         missing_series_evals_to_resolve: 1440
         execErrState: Error
-        dashboardUid: qdb-node
-        panelId: 52
         labels:
           severity: warning
           category: host
         annotations:
+          __dashboardUid__: qdb-node
+          __panelId__: "52"
           summary: "{{ $labels.mountpoint }} on {{ $labels.instance }} of cluster {{ $labels.cluster }} will be full within a day"
           description: >-
             Observed: {{ $values.A.Value }}, where 1 means less than 40% free and, at the pace of the last six hours, nothing
@@ -718,12 +723,12 @@ groups:
         noDataState: KeepLast
         missing_series_evals_to_resolve: 1440
         execErrState: Error
-        dashboardUid: qdb-node
-        panelId: 47
         labels:
           severity: warning
           category: host
         annotations:
+          __dashboardUid__: qdb-node
+          __panelId__: "47"
           summary: "{{ $labels.instance }} of cluster {{ $labels.cluster }} uses more than 90% of its CPU"
           description: >-
             Observed: {{ humanizePercentage $values.A.Value }}, the average over all cores for five minutes, without the time
@@ -756,12 +761,12 @@ groups:
         noDataState: KeepLast
         missing_series_evals_to_resolve: 1440
         execErrState: Error
-        dashboardUid: qdb-node
-        panelId: 49
         labels:
           severity: warning
           category: host
         annotations:
+          __dashboardUid__: qdb-node
+          __panelId__: "49"
           summary: "{{ $labels.instance }} of cluster {{ $labels.cluster }} has less than 10% of its memory available"
           description: >-
             Observed: {{ humanizePercentage $values.A.Value }} of the memory of the host is available. The page cache counts
@@ -794,12 +799,12 @@ groups:
         noDataState: KeepLast
         missing_series_evals_to_resolve: 1440
         execErrState: Error
-        dashboardUid: qdb-node
-        panelId: 54
         labels:
           severity: warning
           category: host
         annotations:
+          __dashboardUid__: qdb-node
+          __panelId__: "54"
           summary: "Disk {{ $labels.device }} on {{ $labels.instance }} of cluster {{ $labels.cluster }} does not keep up"
           description: >-
             Observed: {{ humanize $values.A.Value }} requests waiting or in progress, the average of five minutes. More than
@@ -874,12 +879,12 @@ groups:
         for: 0s
         noDataState: OK
         execErrState: Error
-        dashboardUid: qdb-logs
-        panelId: 13
         labels:
           severity: warning
           category: log
         annotations:
+          __dashboardUid__: qdb-logs
+          __panelId__: "13"
           summary: "qdbd on {{ $labels.host }} of cluster {{ $labels.cluster }} logged errors"
           description: >-
             Observed: {{ $values.A.Value }} lines of level error or above in the qdbd log during the last 15 minutes.
@@ -908,12 +913,12 @@ groups:
         for: 0s
         noDataState: OK
         execErrState: Error
-        dashboardUid: qdb-logs
-        panelId: 13
         labels:
           severity: warning
           category: log
         annotations:
+          __dashboardUid__: qdb-logs
+          __panelId__: "13"
           summary: "RocksDB on {{ $labels.host }} of cluster {{ $labels.cluster }} logged errors"
           description: >-
             Observed: {{ $values.A.Value }} lines of level error or above in the RocksDB log during the last 15 minutes.
