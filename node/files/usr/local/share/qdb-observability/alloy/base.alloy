@@ -1,0 +1,64 @@
+// Always loaded: where data goes, and the metrics of the host itself.
+//
+// Every value comes from the environment that node-configure writes to
+// /run/qdb-observability/alloy.env. Nothing here names a node or a cluster.
+
+logging {
+  level  = "warn"
+  format = "logfmt"
+}
+
+// --- destinations: the monitoring server ----------------------------------
+
+prometheus.remote_write "server" {
+  endpoint {
+    url = sys.env("QDB_OBS_REMOTE_WRITE_URL")
+  }
+
+  external_labels = {
+    cluster = sys.env("QDB_OBS_CLUSTER"),
+  }
+}
+
+loki.write "server" {
+  endpoint {
+    url = sys.env("QDB_OBS_LOKI_URL")
+
+    // While the server cannot be reached, or answers 429 or 5xx, a batch is
+    // tried again without limit and reading the logs waits. The default of
+    // ten tries gives the batch up after some eight minutes. A batch that
+    // the server refuses with another 4xx is dropped at once.
+    max_backoff_retries = 0
+  }
+
+  external_labels = {
+    cluster = sys.env("QDB_OBS_CLUSTER"),
+    host    = sys.env("QDB_OBS_HOST"),
+  }
+}
+
+// --- host metrics (the node_exporter that is built into Alloy) -------------
+
+prometheus.exporter.unix "host" { }
+
+discovery.relabel "host" {
+  targets = prometheus.exporter.unix.host.targets
+
+  rule {
+    target_label = "instance"
+    replacement  = sys.env("QDB_OBS_HOST")
+  }
+
+  // The exporter names its own job, which would win over job_name below.
+  rule {
+    target_label = "job"
+    replacement  = "node"
+  }
+}
+
+prometheus.scrape "host" {
+  targets         = discovery.relabel.host.output
+  job_name        = "node"
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.server.receiver]
+}

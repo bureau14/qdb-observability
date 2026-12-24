@@ -1,0 +1,208 @@
+#!/bin/sh
+# Turns /etc/qdb-observability/node.env into the runtime configuration of
+# Alloy and of qdb-stats-collector.
+#
+#   node-configure                  at every boot, before both services
+#   node-configure collector-key    before every start of the collector
+#
+# The settings file is the only input. Whoever deploys the node writes it,
+# for example with cloud-init write_files. See the README for the settings.
+#
+# A problem with QuasarDB, such as a key that cannot be read, must not stop
+# the host metrics and the logs: it is reported and only the collector waits.
+
+set -eu
+
+SETTINGS=/etc/qdb-observability/node.env
+FRAGMENTS=/usr/local/share/qdb-observability/alloy
+EXTRA_FRAGMENTS=/etc/qdb-observability/alloy.d
+LIB=/usr/local/lib/qdb-observability
+RUN=/run/qdb-observability
+KEY=$RUN/user-security.key
+COLLECTOR_USER=qdbobs
+
+warn() {
+  echo "node-configure: $*" >&2
+}
+
+die() {
+  warn "$@"
+  exit 1
+}
+
+# setting NAME DEFAULT
+# The value of the last NAME=value line. The file is read and never sourced,
+# so a value cannot run code.
+setting() {
+  v=$(sed -n "s/^$1=//p" "$SETTINGS" | tail -n 1)
+  printf '%s' "${v:-$2}"
+}
+
+exists() {
+  if [ -e "$1" ]; then echo true; else echo false; fi
+}
+
+# enabled NAME PROBE
+# true or false. The default, auto, is true when the file PROBE exists.
+enabled() {
+  case "$(setting "$1" auto)" in
+    true) echo true ;;
+    false) echo false ;;
+    auto) exists "$2" ;;
+    *)
+      warn "$1 must be true, false or auto; using auto"
+      exists "$2"
+      ;;
+  esac
+}
+
+# region_of SECRET_ID
+# The region inside an ARN, else the region of this instance.
+region_of() {
+  case "$1" in
+    arn:*) printf '%s' "$1" | cut -d: -f4 ;;
+    *)
+      t=$(curl -fsS -m 5 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)
+      curl -fsS -m 5 -H "X-aws-ec2-metadata-token: $t" http://169.254.169.254/latest/meta-data/placement/region
+      ;;
+  esac
+}
+
+# fetch_secret SECRET_ID FILE
+# One bounded try: without the limits a route that drops packets holds the
+# call for minutes.
+fetch_secret() {
+  command -v aws >/dev/null || die "QDB_OBS_USER_SECURITY_SECRET_ID needs the aws command"
+  region=$(region_of "$1")
+  AWS_MAX_ATTEMPTS=1 aws secretsmanager get-secret-value --region "$region" --secret-id "$1" \
+    --query SecretString --output text --cli-connect-timeout 5 --cli-read-timeout 10 >"$2"
+}
+
+# is_user_key FILE
+# A QuasarDB user security file is a JSON object that holds a secret_key.
+is_user_key() {
+  python3 -c '
+import json, sys
+try:
+    key = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    key = None
+sys.exit(0 if isinstance(key, dict) and key.get("secret_key") else 1)
+' "$1"
+}
+
+enable_fragment() {
+  ln -s "$1" "$RUN/alloy/$(basename "$1")"
+}
+
+write_alloy_env() {
+  cat >"$RUN/alloy.env" <<EOF
+QDB_OBS_REMOTE_WRITE_URL=$remote_write_url
+QDB_OBS_LOKI_URL=$loki_url
+QDB_OBS_CLUSTER=$(setting QDB_OBS_CLUSTER quasardb)
+QDB_OBS_HOST=$(setting QDB_OBS_HOST "$(hostname)")
+QDB_OBS_COLLECTOR_ADDRESS=$collector_address
+QDB_OBS_QDBD_LOG_DIR=$(setting QDB_OBS_QDBD_LOG_DIR /var/log/qdb)
+QDB_OBS_ROCKSDB_LOG=$(setting QDB_OBS_ROCKSDB_LOG /var/log/qdb/rocksdb/LOG)
+QDB_OBS_REST_METRICS_ADDRESS=$(setting QDB_OBS_REST_METRICS_ADDRESS 127.0.0.1:40443)
+QDB_OBS_REST_METRICS_SCHEME=$(setting QDB_OBS_REST_METRICS_SCHEME https)
+QDB_OBS_REST_LOG=$(setting QDB_OBS_REST_LOG /var/log/qdb/qdb_rest.log)
+EOF
+}
+
+# The qdb-rest package makes its log readable by the group qdb only.
+let_alloy_read_qdb_logs() {
+  getent group qdb >/dev/null || return 0
+  id -nG alloy | tr ' ' '\n' | grep -qx qdb || usermod -a -G qdb alloy
+}
+
+# --- the monitoring user's key -------------------------------------------------
+
+DEFAULT_USER_SECURITY_FILE=/etc/qdb-observability/monitoring-user.key
+
+# The collector runs as an unprivileged user, so it gets its own copy of the
+# monitoring user's key, in memory only. This runs before every start of the
+# collector. While a key that the settings name cannot be read, for example
+# from a secret that is still empty, the collector does not start and systemd
+# tries again. Without a key the cluster is taken as not secured: no secret
+# and no file are set, and the default file does not exist.
+write_collector_key() {
+  secret_id=$(setting QDB_OBS_USER_SECURITY_SECRET_ID "")
+  key_file=$(setting QDB_OBS_USER_SECURITY_FILE "")
+  new=$KEY.new
+  rm -f "$new"
+  if [ -n "$secret_id" ]; then
+    (umask 077 && fetch_secret "$secret_id" "$new")
+    is_user_key "$new" || die "the secret $secret_id does not hold a QuasarDB user security file"
+  elif [ -n "$key_file" ]; then
+    [ -f "$key_file" ] || die "the user security file $key_file does not exist"
+    install -m 0600 "$key_file" "$new"
+  elif [ -f "$DEFAULT_USER_SECURITY_FILE" ]; then
+    install -m 0600 "$DEFAULT_USER_SECURITY_FILE" "$new"
+  else
+    rm -f "$KEY"
+    return 0
+  fi
+  chown "$COLLECTOR_USER" "$new"
+  chmod 0400 "$new"
+  mv -f "$new" "$KEY"
+}
+
+# The collector signs in with the key when the file is there, which
+# write_collector_key decides before every start of the collector.
+write_collector_env() {
+  [ -f "$LIB/libqdb_api.so" ] ||
+    warn "the C API library is missing, so the collector cannot start: run install.sh with --qdb-version"
+  cat >"$RUN/collector.env" <<EOF
+QDB_OBS_NODE_URI=$(setting QDB_OBS_NODE_URI auto)
+QDB_OBS_QDBD_CONFIG=$(setting QDB_OBS_QDBD_CONFIG /etc/qdb/qdbd.conf)
+QDB_OBS_CLUSTER_PUBLIC_KEY_FILE=$(setting QDB_OBS_CLUSTER_PUBLIC_KEY_FILE /usr/share/qdb/cluster_public.key)
+QDB_OBS_USER_SECURITY_FILE=$KEY
+QDB_OBS_COLLECTOR_ADDRESS=$collector_address
+QDB_OBS_API_LIBRARY=$LIB/libqdb_api.so
+QDB_OBS_WRITE_PROBE=$(setting QDB_OBS_WRITE_PROBE false)
+EOF
+}
+
+# --- main ------------------------------------------------------------------------
+
+[ -f "$SETTINGS" ] || die "$SETTINGS does not exist"
+
+if [ "${1:-}" = collector-key ]; then
+  write_collector_key
+  exit 0
+fi
+
+server=$(setting QDB_OBS_SERVER "")
+remote_write_url=$(setting QDB_OBS_REMOTE_WRITE_URL "${server:+http://$server:9090/api/v1/write}")
+loki_url=$(setting QDB_OBS_LOKI_URL "${server:+http://$server:3100/loki/api/v1/push}")
+[ -n "$remote_write_url$loki_url" ] || die "QDB_OBS_SERVER is not set in $SETTINGS"
+[ -n "$remote_write_url" ] || die "QDB_OBS_REMOTE_WRITE_URL is not set in $SETTINGS"
+[ -n "$loki_url" ] || die "QDB_OBS_LOKI_URL is not set in $SETTINGS"
+collector_address=$(setting QDB_OBS_COLLECTOR_ADDRESS 127.0.0.1:9471)
+qdbd=$(enabled QDB_OBS_QDBD /usr/bin/qdbd)
+rest=$(enabled QDB_OBS_REST /usr/bin/qdb_rest)
+
+umask 022
+install -d -m 0755 "$RUN"
+rm -rf "$RUN/alloy" "$RUN/collector.env"
+install -d -m 0755 "$RUN/alloy"
+
+write_alloy_env
+enable_fragment "$FRAGMENTS/base.alloy"
+
+if [ "$qdbd" = true ]; then
+  write_collector_env
+  enable_fragment "$FRAGMENTS/qdbd.alloy"
+fi
+
+if [ "$rest" = true ]; then
+  let_alloy_read_qdb_logs
+  enable_fragment "$FRAGMENTS/rest.alloy"
+fi
+
+for f in "$EXTRA_FRAGMENTS"/*.alloy; do
+  [ -e "$f" ] && enable_fragment "$f"
+done
+
+exit 0

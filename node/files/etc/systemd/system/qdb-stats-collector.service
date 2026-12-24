@@ -1,0 +1,35 @@
+[Unit]
+Description=QuasarDB observability: statistics collector for the local qdbd
+Documentation=https://github.com/bureau14/qdb-observability
+Requires=qdb-observability-node.service
+After=qdb-observability-node.service
+# node-configure writes this file only on a host that runs qdbd.
+ConditionPathExists=/run/qdb-observability/collector.env
+
+[Service]
+User=qdbobs
+EnvironmentFile=/run/qdb-observability/collector.env
+# As root, outside the sandbox below: reads the monitoring user's key. While
+# that fails, for example because its secret is still empty, the collector
+# does not start and this is tried again.
+ExecStartPre=+/usr/local/lib/qdb-observability/node-configure collector-key
+ExecStart=/usr/bin/python3 /usr/local/lib/qdb-observability/qdb_stats_collector.py
+Restart=always
+RestartSec=15s
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
