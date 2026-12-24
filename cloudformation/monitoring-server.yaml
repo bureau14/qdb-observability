@@ -158,7 +158,8 @@ Parameters:
     Type: AWS::EC2::Subnet::Id
     Description: >-
       ID of the existing private subnet of the server. It needs a route to the
-      AWS APIs, through a NAT gateway or VPC endpoints.
+      AWS APIs, through a NAT gateway or VPC endpoints, and must not assign
+      public IPv4 addresses: the server would get one.
       [Type: AWS::EC2::Subnet::Id] [Example: subnet-xxxxxxxxxxxxxxxxx]
 
   # The one parameter that Terraform does not need. The data volume must name
@@ -170,8 +171,8 @@ Parameters:
     Description: >-
       Availability zone of ServerSubnetId, in which the data volume is created.
       The volume cannot be attached when it is in another zone than the subnet.
-      Do not change it after the stack is created: a new zone replaces the
-      volume with an empty one and leaves the old data only in a snapshot.
+      Do not change it after the stack is created: CloudFormation cannot move
+      a volume to another zone, and the update fails.
       [Type: AWS::EC2::AvailabilityZone::Name] [Example: us-east-1a]
 
   ServerPrivateIp:
@@ -292,9 +293,30 @@ Parameters:
     Description: >-
       ARN of the standard SNS topic that receives alerts. A FIFO topic is
       refused: it drops a recovery that follows its alert within five minutes.
-      Leave empty to publish no alerts. If the topic is encrypted with a customer managed KMS key, the
-      key policy must allow the server role to use the key. [Type: String]
+      Leave empty to publish no alerts. If the topic is encrypted with a
+      customer managed KMS key, the key policy must allow the server role to
+      use the key. [Type: String]
       [Example: arn:aws:sns:us-east-1:111122223333:example]
+
+# CloudFormation checks these before it touches a resource. It can look up no
+# more of a subnet than this, and nothing of an image or an instance type: the
+# README lists the checks to make by hand.
+Rules:
+  SubnetIsInVpc:
+    Assertions:
+      - Assert:
+          Fn::Contains:
+            - [!Ref ServerVpcId]
+            - Fn::ValueOf: [ServerSubnetId, VpcId]
+        AssertDescription: ServerSubnetId must be a subnet of ServerVpcId
+
+  SubnetIsInAvailabilityZone:
+    Assertions:
+      - Assert:
+          Fn::Contains:
+            - [!Ref ServerAvailabilityZone]
+            - Fn::ValueOf: [ServerSubnetId, AvailabilityZone]
+        AssertDescription: ServerAvailabilityZone must be the zone of ServerSubnetId
 
 Conditions:
   IsInstanceEnabled: !Equals [!Ref ServerInstanceEnabled, "true"]
@@ -570,9 +592,9 @@ Resources:
 
   # Independent of the instance, so that it exists while the instance is
   # disabled. It is deleted with the stack, as it is by a Terraform destroy.
-  # A new zone replaces the volume. CloudFormation cannot ignore that change as
-  # Terraform does, so it keeps the old data in a snapshot, which outlives the
-  # stack.
+  # CloudFormation supports no change of the zone, so an update with a new one
+  # fails and leaves the volume as it is. The snapshot policy is a second line
+  # of defence, for a change that would replace the volume after all.
   ServerDataVolume:
     Type: AWS::EC2::Volume
     DeletionPolicy: Delete
@@ -600,8 +622,10 @@ Resources:
       InstanceType: !Ref ServerInstanceType
       IamInstanceProfile: !Ref ServerInstanceProfile
       Monitoring: false
-      # An existing interface gets no public IP at launch, whatever the
-      # subnet's default is, and is not deleted with the instance.
+      # An existing interface is not deleted with the instance. It inherited
+      # from its subnet whether the instance gets a public address, and
+      # CloudFormation cannot check that setting: the README has the check to
+      # make before a deployment.
       NetworkInterfaces:
         - DeviceIndex: "0"
           NetworkInterfaceId: !Ref ServerNetworkInterface

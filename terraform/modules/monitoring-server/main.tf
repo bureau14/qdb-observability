@@ -6,7 +6,39 @@ data "aws_subnet" "server" {
   id = var.subnet_id
 }
 
+# Both describe what a new instance needs, so they are not read while there is
+# to be none. That also keeps the rest manageable after the image is gone.
+data "aws_ami" "server" {
+  count = var.instance_enabled ? 1 : 0
+
+  include_deprecated = true
+
+  filter {
+    name   = "image-id"
+    values = [var.ami_id]
+  }
+}
+
+data "aws_ec2_instance_type" "server" {
+  count = var.instance_enabled ? 1 : 0
+
+  instance_type = var.instance_type
+}
+
 locals {
+  # AWS keeps the first four addresses and the last one of every subnet.
+  private_ip_is_usable = var.private_ip == "" ? true : try(
+    cidrsubnet("${var.private_ip}/${split("/", data.aws_subnet.server.cidr_block)[1]}", 0, 0) == data.aws_subnet.server.cidr_block
+    && !contains([for n in [0, 1, 2, 3, -1] : cidrhost(data.aws_subnet.server.cidr_block, n)], var.private_ip),
+    false
+  )
+
+  image_root_volume_size_gb = one(flatten([
+    for image in data.aws_ami.server : [
+      for d in image.block_device_mappings : tonumber(d.ebs["volume_size"]) if d.device_name == image.root_device_name
+    ]
+  ]))
+
   # Whoever may push metrics may push logs, so the two ports always get the
   # same rules.
   ingest_ports = {
@@ -286,22 +318,6 @@ resource "aws_iam_instance_profile" "server" {
   tags = merge(var.tags, { Name = "${var.name}-server" })
 }
 
-## Network interface
-
-# A resource of its own, so that the address the nodes push to survives a
-# replacement of the instance.
-# The provider keeps the interface when private_ip is set to the address it
-# already has, or is emptied. CloudFormation replaces it on every change of
-# that value.
-resource "aws_network_interface" "server" {
-  description     = "QuasarDB monitoring server"
-  subnet_id       = var.subnet_id
-  private_ips     = var.private_ip == "" ? null : [var.private_ip]
-  security_groups = [aws_security_group.server.id]
-
-  tags = merge(var.tags, { Name = "${var.name}-server" })
-}
-
 ## Data volume
 
 # Takes its zone from the subnet and not from the instance, so that it exists
@@ -316,10 +332,52 @@ resource "aws_ebs_volume" "data" {
 
   # A new zone would replace the volume and delete all metrics and logs. The
   # zone also counts as new when a depends_on on the module call defers the
-  # subnet lookup, although nothing moved. With this, a real move to another
-  # zone fails when the volume is attached, and the data stays.
+  # subnet lookup, although nothing moved. A real move to another zone is
+  # refused by the network interface below.
   lifecycle {
     ignore_changes = [availability_zone]
+  }
+}
+
+## Network interface
+
+# A resource of its own, so that the address the nodes push to survives a
+# replacement of the instance.
+# The provider keeps the interface when private_ip is set to the address it
+# already has, or is emptied. CloudFormation replaces it on every change of
+# that value.
+resource "aws_network_interface" "server" {
+  description     = "QuasarDB monitoring server"
+  subnet_id       = var.subnet_id
+  private_ips     = var.private_ip == "" ? null : [var.private_ip]
+  security_groups = [aws_security_group.server.id]
+
+  tags = merge(var.tags, { Name = "${var.name}-server" })
+
+  # A subnet that cannot work is refused at plan time, before the interface
+  # and the instance that uses it are replaced.
+  lifecycle {
+    precondition {
+      condition     = data.aws_subnet.server.vpc_id == var.vpc_id
+      error_message = "The subnet ${var.subnet_id} is not in the VPC ${var.vpc_id}."
+    }
+
+    # An interface inherits this setting from its subnet when it is created,
+    # and an instance that is launched with it then gets a public address.
+    precondition {
+      condition     = !data.aws_subnet.server.map_public_ip_on_launch
+      error_message = "The subnet ${var.subnet_id} assigns public IPv4 addresses. The server has no TLS and no authentication on its ingestion ports, so it needs a private subnet."
+    }
+
+    precondition {
+      condition     = local.private_ip_is_usable
+      error_message = "The private IP ${var.private_ip} is not a usable address of the subnet ${var.subnet_id}. AWS keeps the first four addresses and the last one."
+    }
+
+    precondition {
+      condition     = aws_ebs_volume.data.availability_zone == data.aws_subnet.server.availability_zone
+      error_message = "The data volume is in another availability zone than the subnet ${var.subnet_id}. A volume cannot move, see \"Move to another zone\" in the README."
+    }
   }
 }
 
@@ -344,8 +402,8 @@ resource "aws_instance" "server" {
   user_data                   = local.user_data
   user_data_replace_on_change = false
 
-  # An existing interface gets no public IP at launch, whatever the subnet's
-  # default is.
+  # Whether the instance gets a public address depends on this interface, which
+  # is why a subnet that assigns them is refused there.
   primary_network_interface {
     network_interface_id = aws_network_interface.server.id
   }
@@ -370,11 +428,32 @@ resource "aws_instance" "server" {
   tags = merge(var.tags, { Name = "${var.name}-server" })
 
   # The first boot writes the admin secret, so the network and the permissions
-  # must be in place before the instance starts.
+  # must be in place before the instance starts. The server waits ten minutes
+  # for its data volume, so that must exist too.
   depends_on = [
+    aws_ebs_volume.data,
     aws_iam_role_policy.server,
     aws_vpc_security_group_egress_rule.https,
   ]
+
+  # EC2 finds these mistakes only at launch, when a replaced instance is
+  # already gone. Here they fail the plan and the old one keeps running.
+  lifecycle {
+    precondition {
+      condition     = one(data.aws_ami.server[*].state) == "available"
+      error_message = "The image ${var.ami_id} is not available."
+    }
+
+    precondition {
+      condition     = contains(flatten(data.aws_ec2_instance_type.server[*].supported_architectures), one(data.aws_ami.server[*].architecture))
+      error_message = "The instance type ${var.instance_type} cannot run the image ${var.ami_id}, which is built for another architecture."
+    }
+
+    precondition {
+      condition     = var.root_volume_size_gb >= local.image_root_volume_size_gb
+      error_message = "The root volume is smaller than the root snapshot of the image ${var.ami_id}."
+    }
+  }
 }
 
 # The AMI looks for the data volume under this device name.
