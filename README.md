@@ -28,6 +28,47 @@ This is a prototype. It runs on Debian 13 and has been tested with QuasarDB
 Every node pushes. The server knows no node, opens no connection to a node
 and holds no QuasarDB credential.
 
+## Requirements
+
+- Packer, OpenTofu or Terraform 1.6 or newer with the AWS provider 6.10 or
+  newer, and the AWS CLI v2 with its Session Manager plugin. Python 3 for
+  the checks in `verify/`. Tested with Packer 1.16, OpenTofu 1.13 and
+  Terraform 1.7.
+- AWS credentials in the environment, for example `AWS_PROFILE`. The `aws`
+  commands below act in the region of the AWS CLI, which must be the region
+  of the deployment: check `AWS_REGION` and `AWS_DEFAULT_REGION`.
+- An existing VPC with a private subnet that has a route to the internet
+  (a NAT gateway). The server downloads nothing at boot, but it calls
+  Secrets Manager, Systems Manager and SNS.
+- A machine that can reach the private subnet, for the image build and for
+  the browser that opens Grafana: a VPN, or a host inside the VPC.
+
+Account-specific values (VPC, subnet, AMI ids) go into local variable files
+that git ignores. Each directory has an `.example` file to copy.
+
+## Build the server image
+
+```
+cd packer/monitoring-server
+cp local.auto.pkrvars.hcl.example local.auto.pkrvars.hcl   # then edit
+packer init .
+packer build .
+```
+
+The file needs four values: `region`, `vpc_id`, `subnet_id`, and
+`ssh_source_cidrs`, the address range that Packer connects from, which is
+the range of your VPN, or of the VPC when Packer runs inside it. With a
+wrong range the build ends in an SSH timeout.
+
+The build takes about 20 minutes, most of it the snapshot. The image is
+named `QuasarDB-Monitoring-Server-<YYYYMMDDhhmmss>`; its id is printed at
+the end and written to `packer-manifest.json`.
+
+The image holds Grafana, Prometheus (the long-term support release), Loki
+and Grafana Alloy at the versions set in `monitoring-server.pkr.hcl`,
+together with the datasources, dashboards and alert rules under `files/`.
+`-var architecture=amd64` builds for x86. Only arm64 has been tested.
+
 ## Make a QuasarDB node observable
 
 Two things: install the node component when the node's image is built, and
@@ -328,3 +369,10 @@ The two ingestion ports have no authentication and also serve the query
 APIs of Prometheus and Loki and their operational endpoints. Whoever may
 push can also read every metric and log line, and can make Loki flush or
 restart.
+
+### Versions
+
+Grafana 13.4.1, Loki 3.7.11 and Alloy 1.23.0 come from the Grafana package
+repository. Prometheus 3.13.7, the long-term support line, comes from its
+release archive, checked against a SHA-256 that is pinned in the Packer
+template.

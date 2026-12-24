@@ -1,0 +1,16 @@
+[Unit]
+Description=Observability data volume
+Documentation=https://github.com/bureau14/qdb-observability
+# Not part of local-fs.target: on a first boot the volume is attached after
+# the instance has started, and a boot must not wait for it or fail on it.
+DefaultDependencies=no
+Requires=qdb-observability-data.service
+After=qdb-observability-data.service
+Conflicts=umount.target
+Before=umount.target
+
+[Mount]
+What=/dev/disk/by-label/qdb-obs-data
+Where=/var/lib/observability
+Type=xfs
+Options=noatime

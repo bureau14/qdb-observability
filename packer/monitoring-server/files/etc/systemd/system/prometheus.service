@@ -1,0 +1,28 @@
+[Unit]
+Description=Prometheus
+Documentation=https://prometheus.io/docs/
+Requires=qdb-observability-server.service
+After=qdb-observability-server.service
+RequiresMountsFor=/var/lib/observability
+
+[Service]
+User=prometheus
+Group=prometheus
+EnvironmentFile=/run/qdb-observability/server/prometheus.env
+ExecStart=/usr/local/bin/prometheus \
+  --config.file=/etc/prometheus/prometheus.yml \
+  --storage.tsdb.path=/var/lib/observability/prometheus \
+  --storage.tsdb.retention.time=${QDB_OBS_METRICS_RETENTION} \
+  --web.enable-remote-write-receiver \
+  --web.listen-address=0.0.0.0:9090
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

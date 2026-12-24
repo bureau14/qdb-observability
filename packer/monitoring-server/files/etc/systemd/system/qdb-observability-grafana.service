@@ -1,0 +1,16 @@
+[Unit]
+Description=Apply the Grafana admin password and the alert routing
+Documentation=https://github.com/bureau14/qdb-observability
+# Separate from qdb-observability-server.service because this part calls
+# AWS: while the secret cannot be read, only Grafana waits.
+Requires=qdb-observability-server.service
+After=qdb-observability-server.service network-online.target
+Wants=network-online.target
+Before=grafana-server.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# A first boot waits for the secret for as long as it takes.
+TimeoutStartSec=infinity
+ExecStart=/usr/local/lib/qdb-observability/server-configure grafana

@@ -1,0 +1,78 @@
+#!/bin/bash
+# Installs the monitoring server: Prometheus, Loki, Grafana, the node
+# component for the server's own metrics and logs, and the files/ tree.
+# Enables the services and starts none of them: they need the settings and
+# the data volume that only a deployment provides.
+#
+# Environment: DEB_ARCH, GRAFANA_VERSION, LOKI_VERSION, PROMETHEUS_VERSION,
+# PROMETHEUS_SHA256, ALLOY_VERSION.
+
+set -euo pipefail
+
+: "${DEB_ARCH:?}" "${GRAFANA_VERSION:?}" "${LOKI_VERSION:?}"
+: "${PROMETHEUS_VERSION:?}" "${PROMETHEUS_SHA256:?}" "${ALLOY_VERSION:?}"
+
+export DEBIAN_FRONTEND=noninteractive
+export NEEDRESTART_SUSPEND=1
+
+BUILD_DIR=/tmp/qdb-observability-build
+LIB=usr/local/lib/qdb-observability
+
+install_packages() {
+  # xfsprogs and nvme-cli: the data volume. awscli: the Grafana admin secret.
+  apt-get install -y -q --no-install-recommends xfsprogs nvme-cli awscli python3
+}
+
+# Also adds the Grafana package repository, which install_grafana_and_loki
+# takes its packages from.
+install_node_component() {
+  bash "$BUILD_DIR/node/install.sh" --alloy-version "$ALLOY_VERSION"
+}
+
+install_grafana_and_loki() {
+  apt-get install -y -q "grafana=$GRAFANA_VERSION" "loki=$LOKI_VERSION"
+  # The Loki package starts Loki at once, with storage under /tmp.
+  systemctl stop loki.service
+  rm -rf /tmp/loki
+}
+
+install_prometheus() {
+  n="prometheus-$PROMETHEUS_VERSION.linux-$DEB_ARCH"
+  d=$(mktemp -d)
+  curl -fsSL -o "$d/$n.tar.gz" \
+    "https://github.com/prometheus/prometheus/releases/download/v$PROMETHEUS_VERSION/$n.tar.gz"
+  echo "$PROMETHEUS_SHA256  $d/$n.tar.gz" | sha256sum --check --quiet
+  tar -xzf "$d/$n.tar.gz" -C "$d"
+  install -o root -g root -m 0755 "$d/$n/prometheus" "$d/$n/promtool" /usr/local/bin/
+  rm -rf "$d"
+  useradd --system --no-create-home --shell /usr/sbin/nologin prometheus
+}
+
+# install_file PATH
+# PATH is relative to files/ and to the root of the target filesystem.
+install_file() {
+  case "$1" in
+    "$LIB"/*) mode=0755 ;;
+    *) mode=0644 ;;
+  esac
+  install -D -o root -g root -m "$mode" "$BUILD_DIR/files/$1" "/$1"
+}
+
+install_files() {
+  (cd "$BUILD_DIR/files" && find . -type f | sed 's|^\./||') | while read -r f; do
+    install_file "$f"
+  done
+  install -d -o root -g root -m 0755 /var/lib/observability
+}
+
+enable_services() {
+  systemctl daemon-reload
+  systemctl enable qdb-observability-server.service prometheus.service loki.service grafana-server.service
+}
+
+install_packages
+install_node_component
+install_grafana_and_loki
+install_prometheus
+install_files
+enable_services

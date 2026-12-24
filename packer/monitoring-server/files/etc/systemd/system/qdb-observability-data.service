@@ -1,0 +1,10 @@
+[Unit]
+Description=Find or create the observability data filesystem
+Documentation=https://github.com/bureau14/qdb-observability
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The deployment attaches the volume after the instance has started.
+TimeoutStartSec=660
+ExecStart=/usr/local/lib/qdb-observability/data-volume-prepare
