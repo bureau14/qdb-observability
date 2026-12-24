@@ -423,10 +423,12 @@ def make_handler(collector):
 
 def interface_ipv4(name):
     """The IPv4 address of a network interface, as qdbd resolves 'ens5:2836'."""
+    if len(name) > 15:
+        raise OSError("%s is too long for the name of an interface" % name)
     siocgifaddr = 0x8915
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        req = struct.pack("256s", name[:15].encode())
+        req = struct.pack("256s", name.encode())
         return socket.inet_ntoa(fcntl.ioctl(s.fileno(), siocgifaddr, req)[20:24])
     finally:
         s.close()
@@ -442,28 +444,57 @@ def is_ip(host):
     return False
 
 
+def hostname_ip(name):
+    """The address of a hostname, IPv4 when it has one."""
+    found = socket.getaddrinfo(name, None, type=socket.SOCK_STREAM)
+    family, _, _, _, addr = min(found, key=lambda x: x[0] != socket.AF_INET)
+    return addr[0] if family == socket.AF_INET else "[%s]" % addr[0]
+
+
+def resolve_host(host):
+    """An interface or a hostname, whichever qdbd was given, to an address."""
+    try:
+        return interface_ipv4(host)
+    except OSError:
+        pass
+    try:
+        return hostname_ip(host)
+    except OSError as e:
+        raise QdbError("%s is neither an interface with an IPv4 address nor a known hostname: %s" % (host, e))
+
+
 def resolve_listen_on(listen_on):
     """'ens5:2836' -> '10.0.0.5:2836'. An address is returned unchanged."""
     host, _, port = listen_on.rpartition(":")
-    return listen_on if is_ip(host) else "%s:%s" % (interface_ipv4(host), port)
+    if not host or not port.isdigit():
+        raise QdbError("the listen address %r is not HOST:PORT" % listen_on)
+    return listen_on if is_ip(host) else "%s:%s" % (resolve_host(host), port)
 
 
 def listen_on_of(qdbd_config):
-    """The address qdbd listens on, from its configuration file."""
-    with open(qdbd_config) as f:
-        c = json.load(f)
-    return c.get("local", {}).get("network", {}).get("listen_on", DEFAULT_LISTEN_ON)
+    """The address qdbd listens on: its configuration file, else its default.
+
+    Only a missing file or setting means the default. A file that cannot be
+    read or understood is an error, because the default could be another node.
+    """
+    try:
+        with open(qdbd_config) as f:
+            c = json.load(f)
+        return c.get("local", {}).get("network", {}).get("listen_on", DEFAULT_LISTEN_ON)
+    except FileNotFoundError:
+        log("%s does not exist, using the default address %s" % (qdbd_config, DEFAULT_LISTEN_ON))
+        return DEFAULT_LISTEN_ON
+    except (OSError, ValueError, AttributeError) as e:
+        raise QdbError("cannot read the listen address from %s: %s" % (qdbd_config, e))
 
 
 def node_uri(setting, qdbd_config):
-    """'auto' means: the address in qdbd.conf, else the qdbd default."""
-    if setting != "auto":
-        return setting
-    try:
+    """'auto' means: the address that qdbd is configured to listen on."""
+    if setting == "auto":
         return "qdb://" + resolve_listen_on(listen_on_of(qdbd_config))
-    except (OSError, ValueError) as e:
-        log("cannot read the listen address from %s (%s), using the default" % (qdbd_config, e))
-        return "qdb://" + DEFAULT_LISTEN_ON
+    if "," in setting:
+        raise QdbError("the node URI %s names more than one node" % setting)
+    return setting
 
 
 def env(name, default):
