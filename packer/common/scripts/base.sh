@@ -22,8 +22,9 @@ wait_for_package_lock() {
 }
 
 upgrade_packages() {
-  # The package lists of a fresh cloud image are empty.
-  apt-get update -q
+  # The package lists of a fresh cloud image are empty. By default a list
+  # that cannot be fetched is only a warning.
+  apt-get update -q --error-on=any
   apt-get upgrade -y -q
   apt-get install -y -q --no-install-recommends ca-certificates curl
 }
