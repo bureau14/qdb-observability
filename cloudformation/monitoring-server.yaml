@@ -1,0 +1,668 @@
+# The monitoring server: one instance, its data volume, its address and its
+# access rules. terraform/modules/monitoring-server creates the same resources;
+# a change here belongs there too.
+#
+# The stack name plays the role of the Terraform variable "name", and the tags
+# of the stack play the role of "tags". The stack needs CAPABILITY_IAM.
+#
+# Where this template differs from the Terraform module, because
+# CloudFormation leaves no other way. Each is explained here or at its place
+# below:
+#
+# - ServerAvailabilityZone is a parameter. Terraform reads the zone from the
+#   subnet.
+# - A change that replaces the instance (a new AMI, private IP or root volume
+#   size) takes two updates, see ServerInstanceEnabled. Terraform needs one
+#   apply.
+# - Every change of ServerPrivateIp replaces the network interface, also
+#   emptying it, which gives the server a new address. Terraform keeps the
+#   interface when the value is emptied or set to the address it has.
+# - The ingress CIDR parameters accept a value with host bits, such as
+#   10.0.1.5/16. Terraform refuses it.
+# - The secret, the role, the instance profile and the security groups get
+#   names that CloudFormation generates from the stack name. Terraform names
+#   them "<name>-...". The Name tags are the same.
+# - A rule that someone adds by hand to the ingest clients group stays.
+#   Terraform removes it at the next apply.
+# - A new zone replaces the data volume and leaves the old data in a
+#   snapshot. Terraform ignores a changed zone.
+# - Security group rules and the instance profile have no tags, because their
+#   CloudFormation types take none.
+# - The root volume gets the tags of the instance at creation only.
+# - The ingest clients group has an egress rule to the loopback range in
+#   place of no egress rule, and the egress rule of the server group is
+#   inline.
+# - The attachment of the data volume is retained when the instance goes,
+#   see ServerDataVolumeAttachment. Terraform stops the instance and detaches
+#   the volume.
+
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  QuasarDB monitoring server: one EC2 instance in an existing subnet that
+  stores the metrics and logs of QuasarDB nodes and shows them in Grafana.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: Instance
+        Parameters:
+          - ServerAmiId
+          - ServerInstanceType
+          - ServerInstanceEnabled
+      - Label:
+          default: Network
+        Parameters:
+          - ServerVpcId
+          - ServerSubnetId
+          - ServerAvailabilityZone
+          - ServerPrivateIp
+      - Label:
+          default: Storage and retention
+        Parameters:
+          - ServerRootVolumeSizeGb
+          - ServerDataVolumeSizeGb
+          - ServerMetricsRetentionDays
+          - ServerLogsRetentionDays
+      - Label:
+          default: Access
+        Parameters:
+          - ServerUiIngressCidr
+          - ServerUiIngressPrefixListId
+          - ServerUiIngressSecurityGroupId
+          - ServerIngestIngressCidr
+          - ServerIngestIngressPrefixListId
+      - Label:
+          default: Alerts
+        Parameters:
+          - ServerAlertSnsTopicArn
+    ParameterLabels:
+      ServerAmiId:
+        default: AMI
+      ServerInstanceType:
+        default: Instance type
+      ServerInstanceEnabled:
+        default: Instance enabled
+      ServerVpcId:
+        default: VPC
+      ServerSubnetId:
+        default: Private subnet
+      ServerAvailabilityZone:
+        default: Availability zone of the subnet
+      ServerPrivateIp:
+        default: Private IP address
+      ServerRootVolumeSizeGb:
+        default: Root volume size (GiB)
+      ServerDataVolumeSizeGb:
+        default: Data volume size (GiB)
+      ServerMetricsRetentionDays:
+        default: Metrics retention (days)
+      ServerLogsRetentionDays:
+        default: Logs retention (days)
+      ServerUiIngressCidr:
+        default: CIDR that may open Grafana
+      ServerUiIngressPrefixListId:
+        default: Prefix list that may open Grafana
+      ServerUiIngressSecurityGroupId:
+        default: Security group that may open Grafana
+      ServerIngestIngressCidr:
+        default: CIDR that may push metrics and logs
+      ServerIngestIngressPrefixListId:
+        default: Prefix list that may push metrics and logs
+      ServerAlertSnsTopicArn:
+        default: SNS topic for alerts
+
+Parameters:
+  ServerAmiId:
+    Type: AWS::EC2::Image::Id
+    Description: >-
+      ID of the monitoring server AMI built from this repository. Once the
+      stack has an instance, a new AMI takes two updates, see
+      ServerInstanceEnabled. [Type: AWS::EC2::Image::Id]
+      [Example: ami-xxxxxxxxxxxxxxxxx]
+
+  ServerInstanceType:
+    Type: String
+    Default: t4g.medium
+    Description: >-
+      EC2 instance type of the monitoring server. Its architecture must match
+      that of the AMI. [Type: String] [Example: t4g.medium]
+
+  # CloudFormation creates a replacement instance before it deletes the old
+  # one, which cannot work while the old one holds the network interface and
+  # the data volume. An AMI change therefore takes two updates: this parameter
+  # "false", then "true" together with the new AMI. The same holds for every
+  # other change that replaces the instance, such as a new private IP or root
+  # volume size.
+  # Terraform deletes first and needs no such step; it has the same switch so
+  # that the two stay equivalent.
+  ServerInstanceEnabled:
+    Type: String
+    Default: "true"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: >-
+      Whether the instance and its volume attachment exist. When false,
+      everything else stays, including the data volume and the address. To
+      change the AMI, update the stack with false, then with true and the new
+      AMI. [Type: String] [Example: true]
+
+  ServerVpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: >-
+      ID of the existing VPC in which the security groups are created.
+      [Type: AWS::EC2::VPC::Id] [Example: vpc-xxxxxxxxxxxxxxxxx]
+
+  ServerSubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: >-
+      ID of the existing private subnet of the server. It needs a route to the
+      AWS APIs, through a NAT gateway or VPC endpoints.
+      [Type: AWS::EC2::Subnet::Id] [Example: subnet-xxxxxxxxxxxxxxxxx]
+
+  # The one parameter that Terraform does not need. The data volume must name
+  # its zone, and CloudFormation can read a zone neither from an existing
+  # subnet nor from a network interface. Only the instance exposes it, and the
+  # volume must not depend on the instance.
+  ServerAvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Description: >-
+      Availability zone of ServerSubnetId, in which the data volume is created.
+      The volume cannot be attached when it is in another zone than the subnet.
+      Do not change it after the stack is created: a new zone replaces the
+      volume with an empty one and leaves the old data only in a snapshot.
+      [Type: AWS::EC2::AvailabilityZone::Name] [Example: us-east-1a]
+
+  ServerPrivateIp:
+    Type: String
+    Default: ""
+    AllowedPattern: '^(((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9]))?$'
+    ConstraintDescription: must be empty or an IPv4 address such as 10.0.1.10
+    Description: >-
+      Private IPv4 address of the server inside the subnet. Leave empty to let
+      AWS choose one. Decide when the stack is created: every later change of
+      this value replaces the network interface, also a change to empty. A
+      change to the address the server already has fails, because the old
+      interface still holds it. [Type: String] [Example: 10.0.1.10]
+
+  # The volume size limits are those of gp3.
+  ServerRootVolumeSizeGb:
+    Type: Number
+    Default: 16
+    MinValue: 1
+    MaxValue: 65536
+    Description: >-
+      Size of the root volume in GiB, a whole number. It cannot be smaller than
+      the root snapshot of the AMI. Once the stack has an instance, a change
+      takes two updates, see ServerInstanceEnabled.
+      [Type: Number] [Example: 16]
+
+  ServerDataVolumeSizeGb:
+    Type: Number
+    Default: 50
+    MinValue: 1
+    MaxValue: 65536
+    Description: >-
+      Size in GiB of the data volume that stores the metrics and logs, a whole
+      number. [Type: Number] [Example: 50]
+
+  # The retention parameters are strings, because a Number also accepts 1.5 and
+  # 030 and passes them on as typed. The server refuses both and does not
+  # start.
+  ServerMetricsRetentionDays:
+    Type: String
+    Default: "30"
+    AllowedPattern: "^[1-9][0-9]*$"
+    ConstraintDescription: must be a whole number of days, at least 1
+    Description: >-
+      Number of days the server keeps metrics, a whole number.
+      [Type: String] [Example: 30]
+
+  ServerLogsRetentionDays:
+    Type: String
+    Default: "30"
+    AllowedPattern: "^[1-9][0-9]*$"
+    ConstraintDescription: must be a whole number of days, at least 1
+    Description: >-
+      Number of days the server keeps logs, a whole number.
+      [Type: String] [Example: 30]
+
+  ServerUiIngressCidr:
+    Type: String
+    Default: ""
+    AllowedPattern: '^(((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/(3[0-2]|[12]?[0-9]))?$'
+    ConstraintDescription: must be empty or an IPv4 CIDR such as 10.0.0.0/16
+    Description: >-
+      IPv4 CIDR that may open the Grafana UI. Leave empty for no CIDR rule;
+      pass a managed prefix list for several CIDRs.
+      [Type: String] [Example: 10.0.0.0/16]
+
+  ServerUiIngressPrefixListId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(pl-[0-9a-f]+)?$"
+    ConstraintDescription: must be empty or a managed prefix list ID
+    Description: >-
+      ID of a managed prefix list that may open the Grafana UI. Leave empty for
+      no prefix list rule. [Type: String] [Example: pl-xxxxxxxxxxxxxxxxx]
+
+  ServerUiIngressSecurityGroupId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(sg-[0-9a-f]+)?$"
+    ConstraintDescription: must be empty or a security group ID
+    Description: >-
+      ID of a security group whose members may open the Grafana UI. Leave empty
+      for no security group rule.
+      [Type: String] [Example: sg-xxxxxxxxxxxxxxxxx]
+
+  ServerIngestIngressCidr:
+    Type: String
+    Default: ""
+    AllowedPattern: '^(((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/(3[0-2]|[12]?[0-9]))?$'
+    ConstraintDescription: must be empty or an IPv4 CIDR such as 10.0.0.0/16
+    Description: >-
+      IPv4 CIDR that may push metrics and logs, in addition to members of the
+      ingest clients security group. Leave empty for no CIDR rule. The ports
+      have no authentication and also serve the query APIs, so a source
+      admitted here can read all stored metrics and logs.
+      [Type: String] [Example: 10.0.0.0/16]
+
+  ServerIngestIngressPrefixListId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(pl-[0-9a-f]+)?$"
+    ConstraintDescription: must be empty or a managed prefix list ID
+    Description: >-
+      ID of a managed prefix list that may push metrics and logs, in addition
+      to members of the ingest clients security group. Leave empty for no
+      prefix list rule. The ports have no authentication and also serve the
+      query APIs, so a source admitted here can read all stored metrics and
+      logs. [Type: String] [Example: pl-xxxxxxxxxxxxxxxxx]
+
+  ServerAlertSnsTopicArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(arn:[a-z0-9-]+:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_.-]+)?$"
+    ConstraintDescription: must be empty or an SNS topic ARN
+    Description: >-
+      ARN of the SNS topic that receives alerts. Leave empty to publish no
+      alerts. If the topic is encrypted with a customer managed KMS key, the
+      key policy must allow the server role to use the key. [Type: String]
+      [Example: arn:aws:sns:us-east-1:111122223333:example]
+
+Conditions:
+  IsInstanceEnabled: !Equals [!Ref ServerInstanceEnabled, "true"]
+  HasPrivateIp: !Not [!Equals [!Ref ServerPrivateIp, ""]]
+  HasUiIngressCidr: !Not [!Equals [!Ref ServerUiIngressCidr, ""]]
+  HasUiIngressPrefixList: !Not [!Equals [!Ref ServerUiIngressPrefixListId, ""]]
+  HasUiIngressSecurityGroup: !Not [!Equals [!Ref ServerUiIngressSecurityGroupId, ""]]
+  HasIngestIngressCidr: !Not [!Equals [!Ref ServerIngestIngressCidr, ""]]
+  HasIngestIngressPrefixList: !Not [!Equals [!Ref ServerIngestIngressPrefixListId, ""]]
+  HasAlertSnsTopic: !Not [!Equals [!Ref ServerAlertSnsTopicArn, ""]]
+
+Resources:
+  ## Security groups
+
+  # The egress rule is inline and not a resource of its own, unlike in
+  # Terraform. EC2 gives every new group an allow-all egress rule, which
+  # CloudFormation removes only when the group itself lists an egress rule. A
+  # separate resource would add a duplicate of that default rule.
+  # The server calls Secrets Manager, Systems Manager and SNS, whose public
+  # addresses are not fixed.
+  ServerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: QuasarDB monitoring server
+      VpcId: !Ref ServerVpcId
+      SecurityGroupEgress:
+        - Description: All outbound traffic
+          IpProtocol: "-1"
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-server"
+
+  # Membership is the permission: whoever carries this group may write metrics
+  # and logs. The two ports have no authentication and also serve the query and
+  # admin APIs, so a member can read everything that is stored and may be able
+  # to delete logs. Attaching the group to a QuasarDB node opens nothing on
+  # that node.
+  # The loopback rule stands for "no egress". Without any egress rule here the
+  # group would keep EC2's allow-all default and widen the egress of every node
+  # that carries it. Terraform can create the group empty.
+  ServerIngestClientSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Clients that may push metrics and logs to the QuasarDB monitoring server
+      VpcId: !Ref ServerVpcId
+      SecurityGroupEgress:
+        - Description: No egress, replaces the allow-all default
+          IpProtocol: "-1"
+          CidrIp: 127.0.0.1/32
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-ingest-clients"
+
+  ## Security group rules: UI
+
+  # Nothing reaches the UI unless the caller names a source.
+
+  ServerUiIngressFromCidr:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasUiIngressCidr
+    Properties:
+      GroupId: !GetAtt ServerSecurityGroup.GroupId
+      Description: Grafana UI
+      IpProtocol: tcp
+      FromPort: 3000
+      ToPort: 3000
+      CidrIp: !Ref ServerUiIngressCidr
+
+  ServerUiIngressFromPrefixList:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasUiIngressPrefixList
+    Properties:
+      GroupId: !GetAtt ServerSecurityGroup.GroupId
+      Description: Grafana UI
+      IpProtocol: tcp
+      FromPort: 3000
+      ToPort: 3000
+      SourcePrefixListId: !Ref ServerUiIngressPrefixListId
+
+  ServerUiIngressFromSecurityGroup:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasUiIngressSecurityGroup
+    Properties:
+      GroupId: !GetAtt ServerSecurityGroup.GroupId
+      Description: Grafana UI
+      IpProtocol: tcp
+      FromPort: 3000
+      ToPort: 3000
+      SourceSecurityGroupId: !Ref ServerUiIngressSecurityGroupId
+
+  ## Security group rules: ingestion
+
+  # Whoever may push metrics may push logs, so the two ports always get the
+  # same rules.
+
+  ServerPrometheusIngressFromClients:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !GetAtt ServerSecurityGroup.GroupId
+      Description: Ingestion, prometheus
+      IpProtocol: tcp
+      FromPort: 9090
+      ToPort: 9090
+      SourceSecurityGroupId: !GetAtt ServerIngestClientSecurityGroup.GroupId
+
+  ServerLokiIngressFromClients:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !GetAtt ServerSecurityGroup.GroupId
+      Description: Ingestion, loki
+      IpProtocol: tcp
+      FromPort: 3100
+      ToPort: 3100
+      SourceSecurityGroupId: !GetAtt ServerIngestClientSecurityGroup.GroupId
+
+  ServerPrometheusIngressFromCidr:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasIngestIngressCidr
+    Properties:
+      GroupId: !GetAtt ServerSecurityGroup.GroupId
+      Description: Ingestion, prometheus
+      IpProtocol: tcp
+      FromPort: 9090
+      ToPort: 9090
+      CidrIp: !Ref ServerIngestIngressCidr
+
+  ServerLokiIngressFromCidr:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasIngestIngressCidr
+    Properties:
+      GroupId: !GetAtt ServerSecurityGroup.GroupId
+      Description: Ingestion, loki
+      IpProtocol: tcp
+      FromPort: 3100
+      ToPort: 3100
+      CidrIp: !Ref ServerIngestIngressCidr
+
+  ServerPrometheusIngressFromPrefixList:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasIngestIngressPrefixList
+    Properties:
+      GroupId: !GetAtt ServerSecurityGroup.GroupId
+      Description: Ingestion, prometheus
+      IpProtocol: tcp
+      FromPort: 9090
+      ToPort: 9090
+      SourcePrefixListId: !Ref ServerIngestIngressPrefixListId
+
+  ServerLokiIngressFromPrefixList:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasIngestIngressPrefixList
+    Properties:
+      GroupId: !GetAtt ServerSecurityGroup.GroupId
+      Description: Ingestion, loki
+      IpProtocol: tcp
+      FromPort: 3100
+      ToPort: 3100
+      SourcePrefixListId: !Ref ServerIngestIngressPrefixListId
+
+  ## Grafana admin secret
+
+  # Created without a value. The instance generates the password at first boot
+  # and writes it here, so the password is never in the template or in
+  # user-data.
+  # CloudFormation deletes a secret at once, without a recovery window, and has
+  # no property to change that, see
+  # aws-cloudformation/cloudformation-coverage-roadmap issue 1999. A deleted
+  # stack therefore leaves no secret behind, and Terraform is set to do the
+  # same.
+  ServerAdminSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Description: Grafana admin password of the QuasarDB monitoring server
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-grafana-admin"
+
+  ## IAM
+
+  # The managed policy enables Session Manager, which is the way in: the
+  # instance has no key pair and no open SSH port.
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Role of the QuasarDB monitoring server
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowEc2AssumeRole
+            Effect: Allow
+            Action: sts:AssumeRole
+            Principal:
+              Service: ec2.amazonaws.com
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedEC2InstanceDefaultPolicy"
+      Policies:
+        - PolicyName: server
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadWriteGrafanaAdminSecret
+                Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                  - secretsmanager:PutSecretValue
+                Resource: !Ref ServerAdminSecret
+              - !If
+                - HasAlertSnsTopic
+                - Sid: PublishAlerts
+                  Effect: Allow
+                  Action: sns:Publish
+                  Resource: !Ref ServerAlertSnsTopicArn
+                - !Ref AWS::NoValue
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-server"
+
+  ServerInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref ServerRole
+
+  ## Network interface
+
+  # A resource of its own, so that the address the nodes push to survives a
+  # replacement of the instance.
+  ServerNetworkInterface:
+    Type: AWS::EC2::NetworkInterface
+    Properties:
+      Description: QuasarDB monitoring server
+      SubnetId: !Ref ServerSubnetId
+      PrivateIpAddress: !If [HasPrivateIp, !Ref ServerPrivateIp, !Ref AWS::NoValue]
+      GroupSet:
+        - !GetAtt ServerSecurityGroup.GroupId
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-server"
+
+  ## Data volume
+
+  # Independent of the instance, so that it exists while the instance is
+  # disabled. It is deleted with the stack, as it is by a Terraform destroy.
+  # A new zone replaces the volume. CloudFormation cannot ignore that change as
+  # Terraform does, so it keeps the old data in a snapshot, which outlives the
+  # stack.
+  ServerDataVolume:
+    Type: AWS::EC2::Volume
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      AvailabilityZone: !Ref ServerAvailabilityZone
+      VolumeType: gp3
+      Size: !Ref ServerDataVolumeSizeGb
+      Encrypted: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-data"
+
+  ## Instance
+
+  ServerInstance:
+    Type: AWS::EC2::Instance
+    Condition: IsInstanceEnabled
+    # Nothing here refers to the volume. The dependency makes CloudFormation
+    # delete the volume after the instance, which holds it until it is
+    # terminated, see ServerDataVolumeAttachment.
+    DependsOn: ServerDataVolume
+    Properties:
+      ImageId: !Ref ServerAmiId
+      InstanceType: !Ref ServerInstanceType
+      IamInstanceProfile: !Ref ServerInstanceProfile
+      Monitoring: false
+      # An existing interface gets no public IP at launch, whatever the
+      # subnet's default is, and is not deleted with the instance.
+      NetworkInterfaces:
+        - DeviceIndex: "0"
+          NetworkInterfaceId: !Ref ServerNetworkInterface
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: !Ref ServerRootVolumeSizeGb
+            Encrypted: true
+            DeleteOnTermination: true
+      # The AMI holds all boot logic; these settings are its only input. The
+      # text is byte for byte the one that the Terraform module renders. The
+      # AMI applies it at every boot, so a changed setting needs only the
+      # restart that CloudFormation does on a user-data change.
+      UserData:
+        Fn::Base64: !Sub |
+          #cloud-config
+          write_files:
+            - path: /etc/qdb-observability/server.env
+              owner: root:root
+              permissions: "0644"
+              content: |
+                QDB_OBS_NAME=${AWS::StackName}
+                QDB_OBS_ADMIN_SECRET_ID=${ServerAdminSecret}
+                QDB_OBS_ALERT_SNS_TOPIC_ARN=${ServerAlertSnsTopicArn}
+                QDB_OBS_METRICS_RETENTION_DAYS=${ServerMetricsRetentionDays}
+                QDB_OBS_LOGS_RETENTION_DAYS=${ServerLogsRetentionDays}
+      # Puts the tags of the instance on the root volume, including its Name:
+      # CloudFormation cannot give the root volume a Name of its own. This
+      # happens at creation only, so a later change of the stack tags does not
+      # reach the root volume, as it does under Terraform.
+      PropagateTagsToVolumeOnCreation: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-server"
+
+  # The AMI looks for the data volume under this device name.
+  # CloudFormation deletes the attachment before the instance, and a volume
+  # that is still mounted does not detach. Terraform stops the instance first;
+  # CloudFormation cannot. With Retain it skips the detach, and terminating the
+  # instance shuts it down cleanly and releases the volume. Nothing is left
+  # behind, because an attachment ends with its instance.
+  ServerDataVolumeAttachment:
+    Type: AWS::EC2::VolumeAttachment
+    Condition: IsInstanceEnabled
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Device: /dev/sdf
+      InstanceId: !Ref ServerInstance
+      VolumeId: !Ref ServerDataVolume
+
+Outputs:
+  InstanceId:
+    Condition: IsInstanceEnabled
+    Description: ID of the monitoring server instance, absent when the instance is not enabled.
+    Value: !Ref ServerInstance
+
+  PrivateIp:
+    Description: Private IP address of the server, which survives an instance replacement.
+    Value: !GetAtt ServerNetworkInterface.PrimaryPrivateIpAddress
+
+  GrafanaUrl:
+    Description: URL of the Grafana UI.
+    Value: !Sub "http://${ServerNetworkInterface.PrimaryPrivateIpAddress}:3000"
+
+  RemoteWriteUrl:
+    Description: URL to which the nodes push metrics with Prometheus remote write.
+    Value: !Sub "http://${ServerNetworkInterface.PrimaryPrivateIpAddress}:9090/api/v1/write"
+
+  LokiPushUrl:
+    Description: URL to which the nodes push logs with the Loki push API.
+    Value: !Sub "http://${ServerNetworkInterface.PrimaryPrivateIpAddress}:3100/loki/api/v1/push"
+
+  SecurityGroupId:
+    Description: ID of the security group of the server.
+    Value: !GetAtt ServerSecurityGroup.GroupId
+
+  IngestClientSecurityGroupId:
+    Description: ID of the security group to attach to every node that pushes metrics and logs.
+    Value: !GetAtt ServerIngestClientSecurityGroup.GroupId
+
+  AdminSecretArn:
+    Description: ARN of the Secrets Manager secret that holds the Grafana admin password after the first boot.
+    Value: !Ref ServerAdminSecret
+
+  DataVolumeId:
+    Description: ID of the volume that stores the metrics and logs.
+    Value: !Ref ServerDataVolume
+
+  IamRoleName:
+    Description: Name of the IAM role of the server.
+    Value: !Ref ServerRole

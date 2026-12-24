@@ -85,6 +85,197 @@ and Grafana Alloy at the versions set in `monitoring-server.pkr.hcl`,
 together with the datasources, dashboards and alert rules under `files/`.
 `-var architecture=amd64` builds for x86. Only arm64 has been tested.
 
+## Deploy the server
+
+Both ways create the same resources from the same image: the instance, a
+network interface that keeps the server's address, an encrypted data volume,
+two security groups, an instance role and an empty secret for the Grafana
+admin password.
+
+On a new instance Grafana takes two to three minutes to answer, because the
+volume is still being filled from the image. A later boot takes under a
+minute.
+
+### OpenTofu or Terraform
+
+```
+cd terraform/examples/monitoring-server
+cp terraform.tfvars.example terraform.tfvars                # then edit
+tofu init
+tofu apply
+```
+
+`terraform` works in place of `tofu`. The example root keeps its state in
+the directory; use the module from your own root to store it elsewhere:
+
+```hcl
+module "monitoring_server" {
+  source = "github.com/bureau14/qdb-observability//terraform/modules/monitoring-server"
+
+  name      = "qdb-monitoring"
+  ami_id    = "ami-xxxxxxxxxxxxxxxxx"
+  vpc_id    = "vpc-xxxxxxxxxxxxxxxxx"
+  subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
+
+  ui_ingress_cidr = "10.0.0.0/16"
+}
+```
+
+### CloudFormation
+
+```
+cd cloudformation
+cp params.example.yaml params.local.yaml                    # then edit
+yq -o=json params.local.yaml > params.local.json
+aws cloudformation deploy --stack-name qdb-monitoring \
+  --template-file monitoring-server.yaml \
+  --parameter-overrides file://params.local.json \
+  --capabilities CAPABILITY_IAM
+```
+
+The AWS CLI reads a parameter list as JSON only, hence the conversion with
+[yq](https://github.com/mikefarah/yq).
+
+### Settings
+
+| Terraform variable              | CloudFormation parameter          | Default      | Meaning                                                       |
+| ------------------------------- | --------------------------------- | ------------ | ------------------------------------------------------------- |
+| `name`                          | the stack name                    | required     | Prefix of every `Name` tag                                    |
+| `ami_id`                        | `ServerAmiId`                     | required     | The image built above                                         |
+| `vpc_id`                        | `ServerVpcId`                     | required     | Existing VPC                                                  |
+| `subnet_id`                     | `ServerSubnetId`                  | required     | Existing private subnet                                       |
+| (taken from the subnet)         | `ServerAvailabilityZone`          | required     | Zone of the subnet. CloudFormation cannot look it up          |
+| `instance_type`                 | `ServerInstanceType`              | `t4g.medium` |                                                               |
+| `private_ip`                    | `ServerPrivateIp`                 | chosen       | Fixed address of the server                                   |
+| `root_volume_size_gb`           | `ServerRootVolumeSizeGb`          | 16           |                                                               |
+| `data_volume_size_gb`           | `ServerDataVolumeSizeGb`          | 50           | Holds all metrics and logs                                    |
+| `metrics_retention_days`        | `ServerMetricsRetentionDays`      | 30           |                                                               |
+| `logs_retention_days`           | `ServerLogsRetentionDays`         | 30           |                                                               |
+| `ui_ingress_cidr`               | `ServerUiIngressCidr`             | none         | Who may open Grafana (port 3000)                              |
+| `ui_ingress_prefix_list_id`     | `ServerUiIngressPrefixListId`     | none         | The same, as a prefix list                                    |
+| `ui_ingress_security_group_id`  | `ServerUiIngressSecurityGroupId`  | none         | The same, as a security group                                 |
+| `ingest_ingress_cidr`           | `ServerIngestIngressCidr`         | none         | Who may push, besides the members of the ingest clients group |
+| `ingest_ingress_prefix_list_id` | `ServerIngestIngressPrefixListId` | none         | The same, as a prefix list                                    |
+| `alert_sns_topic_arn`           | `ServerAlertSnsTopicArn`          | none         | Existing SNS topic for alerts                                 |
+| `instance_enabled`              | `ServerInstanceEnabled`           | true         | See "Replace the image"                                       |
+| `tags`                          | `--tags` of the deploy command    | none         | Tags for every resource that can carry them                   |
+
+The example root also takes `region`. The module has no such variable: it
+uses the provider of its caller. CloudFormation deploys to the region of
+the AWS CLI.
+
+No port is open to anyone by default. Without one of the three `ui_ingress`
+settings nobody can open Grafana.
+
+Both have the same outputs:
+
+| OpenTofu or Terraform             | CloudFormation                | Meaning                                    |
+| --------------------------------- | ----------------------------- | ------------------------------------------ |
+| `instance_id`                     | `InstanceId`                  | The instance, for Session Manager          |
+| `private_ip`                      | `PrivateIp`                   | The address that nodes push to             |
+| `grafana_url`                     | `GrafanaUrl`                  | Where Grafana answers                      |
+| `remote_write_url`                | `RemoteWriteUrl`              | Where Prometheus takes metrics             |
+| `loki_push_url`                   | `LokiPushUrl`                 | Where Loki takes logs                      |
+| `security_group_id`               | `SecurityGroupId`             | The group of the server                    |
+| `ingest_client_security_group_id` | `IngestClientSecurityGroupId` | The group whose members may push           |
+| `admin_secret_arn`                | `AdminSecretArn`              | The secret with the Grafana admin password |
+| `data_volume_id`                  | `DataVolumeId`                | The volume with all metrics and logs       |
+| `iam_role_name`                   | `IamRoleName`                 | The role of the instance                   |
+
+Read one with `tofu output -raw <name>`, or with
+
+```
+aws cloudformation describe-stacks --stack-name qdb-monitoring --output text \
+  --query 'Stacks[0].Outputs[?OutputKey==`<name>`].OutputValue'
+```
+
+### Sign in to Grafana
+
+The server creates the password of the user `admin` at its first boot and
+stores it in the secret:
+
+```
+aws secretsmanager get-secret-value --query SecretString --output text \
+  --secret-id "$(tofu output -raw admin_secret_arn)"
+```
+
+For CloudFormation the ARN is the stack output `AdminSecretArn`. To change
+the password, put a new value of the same form into the secret, then
+restart the instance or run `systemctl restart qdb-observability-grafana`
+on it. A value of another form is refused and changes nothing. The password
+is that of the admin that Grafana made, the user with id 1, also after its
+login was changed in Grafana.
+
+The server reads the secret at every start. On its first boot Grafana waits
+until the password is stored in the secret. Later, when the secret cannot
+be read within a minute, Grafana starts with the password it has.
+Prometheus and Loki never wait for the secret.
+
+### Change a setting
+
+What a change does depends on the setting:
+
+- **Retention and the alert topic**: change the variable or parameter and
+  apply again. Both tools stop and start the instance, and the server
+  applies the new value when it starts.
+- **Instance type**: the same, a stop and a start.
+- **The ingress settings**: only security group rules change. Nothing
+  restarts.
+- **Data volume size**: both tools enlarge the volume in place, and neither
+  restarts the instance. The filesystem takes the new space at the next
+  start of the instance, or at once with
+  `systemctl restart qdb-observability-server` on it. A volume cannot shrink.
+- **The address** (`private_ip`), and under CloudFormation also **the root
+  volume size**: the instance is replaced, see "Replace the image". With a
+  new address every node needs its new `QDB_OBS_SERVER`.
+- **The name** (`name`, the stack name) must stay as it is. A new name
+  replaces the security groups, the role and the secret.
+
+Metrics and logs are kept in every case. While the server is away the nodes
+hold back what they cannot deliver and send it when the server is back:
+metrics for about two hours, and logs for as long as their files exist on
+the node. In the test a stop and start of the server left no gap in the
+metrics, and thirteen minutes without Loki left no gap in the logs. An
+agent that is restarted while the server is away loses the lines it had
+read and not yet delivered.
+
+### Replace the image
+
+OpenTofu and Terraform replace the instance in one `apply` with the new
+`ami_id`. The data volume and the address stay.
+
+CloudFormation starts a replacement before it removes the old instance,
+which cannot work while the old one holds the address and the volume. It
+takes two updates: first `ServerInstanceEnabled` set to `"false"`, then
+`"true"` together with the new `ServerAmiId`.
+
+A newer image may number its system users differently. The server hands
+the directories on the data volume to the right users when it starts.
+
+### Get a shell
+
+There is no SSH key and no open SSH port. Use Session Manager:
+
+```
+aws ssm start-session --target "$(tofu output -raw instance_id)"
+```
+
+### Remove
+
+```
+tofu destroy
+aws cloudformation delete-stack --stack-name qdb-monitoring
+```
+
+Either one deletes the data volume with all metrics and logs, and the
+secret. Detach the ingest clients security group from every node first:
+EC2 does not delete a group that is in use. The image and its snapshot
+stay until they are removed:
+
+```
+aws ec2 deregister-image --image-id ami-xxxxxxxxxxxxxxxxx --delete-associated-snapshots
+```
+
 ## Make a QuasarDB node observable
 
 Two things: install the node component when the node's image is built, and
@@ -538,6 +729,47 @@ Prometheus deletes its oldest metrics before their retention ends when it
 fills half of the data volume. Loki limits its logs by age only, so the
 volume must be large enough for them.
 
+### One implementation for Terraform and CloudFormation
+
+All boot-time logic is in the image. Both templates create the same
+resources and hand the instance the same five settings in the same way: a
+cloud-init `write_files` entry that writes
+`/etc/qdb-observability/server.env`. The user-data that the two render is
+identical for identical inputs.
+
+Live: after a stop, a user-data change and a start, cloud-init holds the new
+user-data but does not write the file again, because `write_files` runs once
+per instance. The image therefore runs
+`cloud-init single --name write_files --frequency always` at every boot.
+A changed setting then takes effect the same way under both tools, which
+both stop and start the instance on a user-data change.
+
+The data volume is attached as `/dev/sdf` by both. The image formats it only
+when it is blank and no filesystem carries the label `qdb-obs-data`, mounts
+it by that label, and refuses a volume that holds anything else.
+
+Where the two differ is listed at the top of
+`cloudformation/monitoring-server.yaml` and explained there or at its
+place in the template.
+The differences are those that CloudFormation forces. The three that an
+operator meets are the availability zone parameter, the two-step
+replacement of the instance, and the private address, which CloudFormation
+replaces at every change of its setting, also when the setting is emptied.
+
+### Secrets
+
+The Grafana admin password is generated on the instance at first boot and
+stored in an AWS Secrets Manager secret that the template creates empty.
+It is in no template, no state file and no user-data. The instance role may
+read and write that one secret.
+
+Secrets Manager, not SSM Parameter Store, because CloudFormation cannot
+create a `SecureString` parameter, and a parameter that the instance creates
+by itself would be left behind when the stack is deleted.
+
+The QuasarDB monitoring user's key never reaches the server. It stays on the
+nodes, which read it from a secret of their own or from a file.
+
 ### Alerts: Grafana-managed rules
 
 Grafana evaluates the rules and sends the notifications. One rule engine
@@ -550,3 +782,12 @@ Grafana 13.4.1, Loki 3.7.11 and Alloy 1.23.0 come from the Grafana package
 repository. Prometheus 3.13.7, the long-term support line, comes from its
 release archive, checked against a SHA-256 that is pinned in the Packer
 template.
+
+## Limits
+
+- One server, no high availability. Metrics and logs live on one EBS volume.
+- No TLS and no authentication on the ingestion ports. Access is limited by
+  security groups only.
+- Local storage only, no object storage backend.
+- Debian 13 only.
+- Dashboards and alert rules change with a new image, not at run time.

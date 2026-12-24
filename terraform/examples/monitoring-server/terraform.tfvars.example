@@ -1,0 +1,34 @@
+# Copy to terraform.tfvars, which git ignores, and fill in your own values.
+# The module rejects the placeholders below.
+
+region = "us-east-1"
+name   = "qdb-monitoring"
+
+ami_id    = "ami-xxxxxxxxxxxxxxxxx"
+vpc_id    = "vpc-xxxxxxxxxxxxxxxxx"
+subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
+
+# Who may open Grafana. Without one of these three, nobody can.
+ui_ingress_cidr = "10.0.0.0/16"
+# ui_ingress_prefix_list_id    = "pl-xxxxxxxxxxxxxxxxx"
+# ui_ingress_security_group_id = "sg-xxxxxxxxxxxxxxxxx"
+
+# Members of the ingest clients security group may always push. These admit
+# others.
+# ingest_ingress_cidr           = "10.0.0.0/16"
+# ingest_ingress_prefix_list_id = "pl-xxxxxxxxxxxxxxxxx"
+
+# alert_sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:example"
+
+# The rest shows the defaults.
+# instance_type          = "t4g.medium"
+# instance_enabled       = true
+# private_ip             = ""
+# root_volume_size_gb    = 16
+# data_volume_size_gb    = 50
+# metrics_retention_days = 30
+# logs_retention_days    = 30
+
+tags = {
+  Environment = "example"
+}
