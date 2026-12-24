@@ -73,7 +73,7 @@ variable "vpc_id" {
 }
 
 variable "subnet_id" {
-  description = "ID of the existing private subnet of the server. It needs a route to the AWS APIs, through a NAT gateway or VPC endpoints. The data volume stays in the zone of the first subnet, so a move to another zone needs a migration of the data."
+  description = "ID of the existing private subnet of the server. It needs a route to the AWS APIs, through a NAT gateway or VPC endpoints. A subnet that assigns public IPv4 addresses is refused, and so is a later move to another availability zone: the data volume cannot follow."
   type        = string
 
   validation {
