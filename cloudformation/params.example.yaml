@@ -1,0 +1,81 @@
+# Copy to params.local.yaml, which git ignores, and fill in your own values.
+# The aws command line reads a parameter list as JSON only, so convert it. Run
+# these in this directory; yq is the one from github.com/mikefarah/yq.
+#   yq -o=json params.local.yaml > params.local.json
+#   aws cloudformation deploy --stack-name qdb-monitoring \
+#     --template-file monitoring-server.yaml \
+#     --parameter-overrides file://params.local.json \
+#     --capabilities CAPABILITY_IAM --tags Environment=example
+
+- ParameterKey: ServerAmiId
+  ParameterValue: ami-xxxxxxxxxxxxxxxxx
+
+- ParameterKey: ServerInstanceType
+  ParameterValue: t4g.medium
+
+- ParameterKey: ServerInstanceEnabled
+  ParameterValue: "true"
+
+- ParameterKey: ServerVpcId
+  ParameterValue: vpc-xxxxxxxxxxxxxxxxx
+
+- ParameterKey: ServerSubnetId
+  ParameterValue: subnet-xxxxxxxxxxxxxxxxx
+
+- ParameterKey: ServerAvailabilityZone
+  ParameterValue: us-east-1a
+
+- ParameterKey: ServerPrivateIp
+  ParameterValue: ""
+
+- ParameterKey: ServerRootVolumeSizeGb
+  ParameterValue: "16"
+
+- ParameterKey: ServerDataVolumeSizeGb
+  ParameterValue: "50"
+
+- ParameterKey: ServerDataVolumeIops
+  ParameterValue: "3000"
+
+- ParameterKey: ServerDataVolumeThroughputMibps
+  ParameterValue: "125"
+
+- ParameterKey: ServerMetricsRetentionDays
+  ParameterValue: "30"
+
+- ParameterKey: ServerLogsRetentionDays
+  ParameterValue: "30"
+
+# Who may open Grafana. Without one of the next three, nobody can. Every source
+# that is set is admitted, so name the narrowest one that works, such as the
+# range of a VPN or a single host. Never use 0.0.0.0/0: there is no TLS.
+# For example 10.0.0.10/32
+- ParameterKey: ServerUiIngressCidr
+  ParameterValue: ""
+
+- ParameterKey: ServerUiIngressPrefixListId
+  ParameterValue: ""
+
+- ParameterKey: ServerUiIngressSecurityGroupId
+  ParameterValue: ""
+
+# Members of the ingest clients security group may always push. The next two
+# admit others, who can then also read everything that is stored.
+- ParameterKey: ServerIngestIngressCidr
+  ParameterValue: ""
+
+- ParameterKey: ServerIngestIngressPrefixListId
+  ParameterValue: ""
+
+# For example arn:aws:kms:us-east-1:111122223333:key/example
+- ParameterKey: ServerKmsKeyArn
+  ParameterValue: ""
+
+# For example arn:aws:iam::111122223333:policy/example
+- ParameterKey: ServerPermissionsBoundaryArn
+  ParameterValue: ""
+
+# A standard topic, not a FIFO topic, for example
+# arn:aws:sns:us-east-1:111122223333:example
+- ParameterKey: ServerAlertSnsTopicArn
+  ParameterValue: ""
