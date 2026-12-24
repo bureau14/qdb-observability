@@ -14,6 +14,8 @@ EnvironmentFile=/run/qdb-observability/collector.env
 # does not start and this is tried again.
 ExecStartPre=+/usr/local/lib/qdb-observability/node-configure collector-key
 ExecStart=/usr/bin/python3 /usr/local/lib/qdb-observability/qdb_stats_collector.py
+# As root, because the directory is root's: the key goes when the collector does.
+ExecStopPost=+/usr/bin/rm -f /run/qdb-observability/user-security.key
 Restart=always
 RestartSec=15s
 

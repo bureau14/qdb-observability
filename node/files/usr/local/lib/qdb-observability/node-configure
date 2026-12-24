@@ -151,11 +151,16 @@ DEFAULT_USER_SECURITY_FILE=/etc/qdb-observability/monitoring-user.key
 # from a secret that is still empty, the collector does not start and systemd
 # tries again. Without a key the cluster is taken as not secured: no secret
 # and no file are set, and the default file does not exist.
+#
+# The copy lives as long as the collector runs: its unit removes the file when
+# the collector stops. A try that fails leaves neither the old copy nor a
+# partial new one.
 write_collector_key() {
   secret_id=$(setting QDB_OBS_USER_SECURITY_SECRET_ID "")
   key_file=$(setting QDB_OBS_USER_SECURITY_FILE "")
   new=$KEY.new
-  rm -f "$new"
+  rm -f "$new" "$KEY"
+  trap 'rm -f "$new"' EXIT
   if [ -n "$secret_id" ]; then
     (umask 077 && fetch_secret "$secret_id" "$new")
     is_user_key "$new" || die "the secret $secret_id does not hold a QuasarDB user security file"
@@ -165,7 +170,6 @@ write_collector_key() {
   elif [ -f "$DEFAULT_USER_SECURITY_FILE" ]; then
     install -m 0600 "$DEFAULT_USER_SECURITY_FILE" "$new"
   else
-    rm -f "$KEY"
     return 0
   fi
   chown "$COLLECTOR_USER" "$new"
