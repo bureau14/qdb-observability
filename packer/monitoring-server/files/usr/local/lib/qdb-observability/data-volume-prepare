@@ -6,8 +6,9 @@
 # script refers to the label, because kernel device names are not stable. A
 # label is not unique, so a second device that carries it is refused.
 #
-# The volume is formatted only when it is blank: no known signature, and
-# zeros where data would start.
+# The volume is formatted only when it carries no known signature. Its
+# content cannot tell more: a new encrypted EBS volume does not read as
+# zeros, so raw data without a signature looks the same as a new volume.
 #
 # The deployment attaches the volume after the instance has started, so on a
 # first boot this script waits for it.
@@ -18,8 +19,6 @@ LABEL=qdb-obs-data
 LABEL_LINK=/dev/disk/by-label/$LABEL
 ATTACHMENT=sdf
 WAIT_SECONDS=600
-# How much of a volume must read as zeros before it is formatted.
-ZERO_BYTES=$((64 * 1024 * 1024))
 
 die() {
   echo "data-volume-prepare: $*" >&2
@@ -84,19 +83,10 @@ has_no_signature() {
   [ "$rc" -eq 2 ]
 }
 
-# starts_with_zeros DEVICE
-# A new EBS volume reads as zeros. Data that blkid does not know does not.
-# A read error and a device that is too short count as "no".
-starts_with_zeros() {
-  cmp -s -n "$ZERO_BYTES" "$1" /dev/zero
-}
-
 # format_if_blank DEVICE
 format_if_blank() {
   has_no_signature "$1" ||
     die "$1 is attached as /dev/$ATTACHMENT but holds something that is not labelled $LABEL; refusing to format it"
-  starts_with_zeros "$1" ||
-    die "$1 is attached as /dev/$ATTACHMENT but holds data or cannot be read; refusing to format it"
   echo "data-volume-prepare: formatting $1 as xfs with label $LABEL"
   mkfs.xfs -q -L "$LABEL" "$1"
 }
