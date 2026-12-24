@@ -1,0 +1,456 @@
+#!/bin/sh
+# Turns /etc/qdb-observability/server.env into the runtime configuration of
+# Prometheus, Loki and Grafana. Runs at every boot, after the data volume is
+# mounted, in three parts, each with a unit of its own:
+#
+#   server-configure storage    before Prometheus and Loki
+#   server-configure grafana    before Grafana
+#   server-configure password   before Grafana, which starts also when it fails
+#
+# Only the second part calls AWS, for the admin password, so a problem with
+# the secret cannot keep the collection of metrics and logs down.
+#
+# The settings file is the only input. The deployment (Terraform or
+# CloudFormation) writes it through cloud-init. See the README.
+
+set -eu
+
+SETTINGS=/etc/qdb-observability/server.env
+SHARE=/usr/local/share/qdb-observability
+RUN=/run/qdb-observability/server
+DATA=/var/lib/observability
+NOTIFICATIONS=/etc/grafana/provisioning/alerting/notifications.yaml
+# grafana.ini reads the admin password of a new database from this file.
+PASSWORD_FILE=$RUN/grafana-admin-password
+# Exists while that file holds what the secret held at the last start.
+PASSWORD_IS_CURRENT=$RUN/grafana-admin-password.current
+ADMIN_USER='admin'
+# grafana.ini reads the key that encrypts credentials in the database here.
+ENCRYPTION_KEY_FILE=$DATA/grafana-secret-key
+GRAFANA_DEFAULTS=/usr/share/grafana/conf/defaults.ini
+MAX_RETENTION_DAYS=3650
+
+warn() {
+  echo "server-configure: $*" >&2
+}
+
+die() {
+  warn "$@"
+  exit 1
+}
+
+# setting NAME DEFAULT
+# The value of the last NAME=value line. The file is read and never sourced,
+# so a value cannot run code. A file that cannot be read is an error, and
+# not the default.
+setting() {
+  v=$(awk -v name="$1=" 'index($0, name) == 1 { v = substr($0, length(name) + 1) } END { print v }' "$SETTINGS") ||
+    die "cannot read $SETTINGS"
+  printf '%s' "${v:-$2}"
+}
+
+# days NAME
+# Has no default: a guess that is too low deletes data. The deployment always
+# sets a value and allows the same range.
+days() {
+  d=$(setting "$1" '') || exit 1
+  case "$d" in
+    '' | *[!0-9]* | 0* | ?????*) d=0 ;;
+  esac
+  [ "$d" -ge 1 ] && [ "$d" -le "$MAX_RETENTION_DAYS" ] ||
+    die "$1 must be a whole number of days from 1 to $MAX_RETENTION_DAYS"
+  printf '%s' "$d"
+}
+
+# region_of ARN
+region_of() {
+  printf '%s' "$1" | cut -d: -f4
+}
+
+# --- storage ---------------------------------------------------------------------
+
+# data_directory NAME OWNER GROUP
+# The volume outlives the instance, and a later image can number its users
+# differently: whatever in it belongs to someone else is handed over, also
+# when only a file deep below does. Links are not followed, and a link in
+# place of the directory is refused: it would lead root out of the volume.
+data_directory() {
+  d=$DATA/$1
+  [ ! -L "$d" ] || die "$d is a symbolic link; it must be a directory"
+  mkdir -p "$d"
+  find "$d" -xdev \( ! -user "$2" -o ! -group "$3" \) -exec chown -h "$2:$3" {} +
+  chmod 0750 "$d"
+}
+
+configure_storage() {
+  metrics_days=$(days QDB_OBS_METRICS_RETENTION_DAYS)
+  logs_days=$(days QDB_OBS_LOGS_RETENTION_DAYS)
+
+  # Takes the space of a volume that was enlarged. Does nothing otherwise.
+  xfs_growfs "$DATA" >/dev/null 2>&1 || warn "could not grow the filesystem on $DATA"
+
+  data_directory prometheus prometheus prometheus
+  data_directory loki loki loki
+  data_directory grafana grafana grafana
+
+  sed "s|@METRICS_RETENTION@|${metrics_days}d|" "$SHARE/prometheus/prometheus.yml" >"$RUN/prometheus.yml"
+  echo "QDB_OBS_LOGS_RETENTION=$((logs_days * 24))h" >"$RUN/loki.env"
+
+  echo "server-configure: metrics kept ${metrics_days}d, logs kept ${logs_days}d"
+}
+
+# --- Grafana admin password ----------------------------------------------------
+#
+# The password lives in the Secrets Manager secret that the deployment
+# created empty. The first boot fills it. Every boot reads it and applies it,
+# so a value that an operator puts into the secret takes effect at the next
+# start of this unit.
+
+# secrets_manager ARGUMENTS...
+# One bounded try: without the limits a route that drops packets holds a
+# call for minutes.
+secrets_manager() {
+  AWS_MAX_ATTEMPTS=1 aws secretsmanager "$@" --cli-connect-timeout 5 --cli-read-timeout 10
+}
+
+# reason_of_failure FILE
+# Names what went wrong in the error output of the AWS CLI. The journal goes
+# to Loki, where everybody who may push can read it, so the output itself is
+# never logged.
+reason_of_failure() {
+  code=$(sed -n 's/.*An error occurred (\([A-Za-z0-9.]*\)).*/\1/p' "$1" | head -n 1)
+  if [ -n "$code" ]; then
+    echo "$code"
+  elif grep -qi 'credentials' "$1"; then
+    echo "no credentials of the instance role"
+  elif grep -qi -e 'could not connect' -e 'timeout' -e 'timed out' "$1"; then
+    echo "no connection to Secrets Manager"
+  else
+    echo "unknown error; run the command by hand to see it"
+  fi
+}
+
+# read_secret SECRET_ID
+# Prints the secret value. Exit status 1 means the secret has no value yet,
+# and 2 means the call failed for another reason. A secret that does not
+# exist gives the same error code as one without a value, and only the text
+# tells them apart.
+read_secret() {
+  e=$RUN/aws-error
+  rc=0
+  out=$(umask 077 && secrets_manager get-secret-value --region "$(region_of "$1")" --secret-id "$1" \
+    --query SecretString --output text 2>"$e") || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    printf '%s' "$out"
+  elif grep -q 'ResourceNotFoundException.*secret value' "$e"; then
+    rc=1
+  else
+    warn "cannot read the secret: $(reason_of_failure "$e")"
+    rc=2
+  fi
+  rm -f "$e"
+  return "$rc"
+}
+
+# 24 random bytes are 32 characters. A shorter result means that a command
+# of the pipeline failed.
+new_password() {
+  n=$(head -c 24 /dev/urandom | base64 | tr '+/' '-_')
+  case "$n" in
+    *[!A-Za-z0-9_-]*) n='' ;;
+  esac
+  if [ "${#n}" -ne 32 ]; then
+    warn "cannot generate a password"
+    return 1
+  fi
+  printf '%s' "$n"
+}
+
+# write_first_value SECRET_ID PASSWORD
+# The value goes through a file, so that it is not on a command line. The
+# version id is the same for every writer of this secret, and Secrets Manager
+# refuses a second value under one id: of two servers that start at the same
+# time only one can write.
+write_first_value() {
+  f=$RUN/secret-value
+  e=$RUN/aws-error
+  token=$(printf '%s' "$1" | sha256sum | cut -c 1-64)
+  rc=0
+  (
+    umask 077
+    printf '{"username":"%s","password":"%s"}' "$ADMIN_USER" "$2" >"$f" &&
+      secrets_manager put-secret-value --region "$(region_of "$1")" --secret-id "$1" \
+        --client-request-token "$token" --secret-string "file://$f" >/dev/null 2>"$e"
+  ) || rc=$?
+  [ "$rc" -eq 0 ] || warn "cannot write the secret: $(reason_of_failure "$e")"
+  rm -f "$f" "$e"
+  return "$rc"
+}
+
+# password_in SECRET_VALUE
+# The value must be a JSON object with a text "password", the form
+# {"username": ..., "password": "..."} that this script writes. The username
+# is not read. Any other value is refused, so that a slip in it never becomes
+# the password.
+# Refused as well is a password that Grafana would refuse or change: it wants
+# 4 bytes, reads one line, and trims the password file.
+password_in() {
+  printf '%s' "$1" | python3 -c '
+import json, sys
+try:
+    value = json.load(sys.stdin)
+except ValueError:
+    value = None
+password = value.get("password") if isinstance(value, dict) else None
+if not isinstance(password, str):
+    sys.exit("server-configure: the secret must hold a JSON object with a text \"password\"")
+if len(password) < 4 or not password.isprintable() or password != password.strip():
+    sys.exit("server-configure: the password in the secret must have 4 characters or more,"
+             " no control characters, and no space at either end")
+sys.stdout.write(password)
+'
+}
+
+# try_admin_password SECRET_ID
+# Prints the password, which it creates when the secret is empty. What counts
+# is always the value that is read back and never the one that was written:
+# another server can have been first.
+try_admin_password() {
+  rc=0
+  v=$(read_secret "$1") || rc=$?
+  if [ "$rc" -eq 1 ]; then
+    p=$(new_password) || return 1
+    write_first_value "$1" "$p" || true
+    rc=0
+    v=$(read_secret "$1") || rc=$?
+  fi
+  [ "$rc" -eq 0 ] || return 1
+  password_in "$v"
+}
+
+# admin_password SECRET_ID SECONDS
+# The instance role can take a moment to become usable on a first boot, so a
+# failure is tried again, for about SECONDS.
+admin_password() {
+  deadline=$(($(date +%s) + $2))
+  while :; do
+    if p=$(try_admin_password "$1") && [ -n "$p" ]; then
+      printf '%s' "$p"
+      return 0
+    fi
+    [ "$(date +%s)" -lt "$deadline" ] || return 1
+    sleep 5
+  done
+}
+
+# look_for_users
+# Prints "yes", "no", or nothing when the database cannot be read. Runs as
+# grafana and opens the database for writing: after a crash SQLite first has
+# to roll back an unfinished change, which it cannot do read-only, and the
+# files that it leaves must belong to grafana.
+look_for_users() {
+  runuser -u grafana -- python3 - "$DATA/grafana/grafana.db" <<'EOF'
+import sqlite3, sys
+try:
+    db = sqlite3.connect("file:%s?mode=rw" % sys.argv[1], uri=True, timeout=10)
+    print("yes" if db.execute("select 1 from user limit 1").fetchone() else "no")
+except sqlite3.Error as e:
+    # No table yet means no user. Anything else: do not guess.
+    if "no such table" in str(e):
+        print("no")
+    else:
+        print("server-configure: cannot read the Grafana database:", e, file=sys.stderr)
+EOF
+}
+
+# has_users
+# Whether the Grafana database holds a user: "yes", "no" or "unknown".
+# Grafana creates its admin user, with the password of the password file,
+# only in a database without users. It creates the database some time before
+# that user, so the file alone does not tell, and the admin can have been
+# renamed, so its login does not tell either.
+has_users() {
+  if [ ! -e "$DATA/grafana/grafana.db" ]; then
+    echo no
+    return
+  fi
+  for _ in 1 2 3; do
+    u=$(look_for_users) || u=''
+    if [ -n "$u" ]; then
+      echo "$u"
+      return
+    fi
+    sleep 2
+  done
+  echo unknown
+}
+
+# write_for_grafana FILE VALUE
+# Replaces the file in one step. Only root and grafana can read it.
+write_for_grafana() {
+  (umask 077 && printf '%s' "$2" >"$1.new")
+  chown root:grafana "$1.new"
+  chmod 0640 "$1.new"
+  sync "$1.new"
+  mv -f "$1.new" "$1"
+}
+
+# write_password_file PASSWORD
+write_password_file() {
+  write_for_grafana "$PASSWORD_FILE" "$1"
+}
+
+# admin_has_password
+# Whether the user with id 1 is an admin whose stored password is that of the
+# password file. Grafana stores the PBKDF2 hash that this computes.
+admin_has_password() {
+  runuser -u grafana -- python3 - "$DATA/grafana/grafana.db" "$PASSWORD_FILE" <<'EOF'
+import hashlib, sqlite3, sys
+try:
+    db = sqlite3.connect("file:%s?mode=rw" % sys.argv[1], uri=True, timeout=10)
+    row = db.execute("select password, salt from user where id = 1 and is_admin = 1").fetchone()
+except sqlite3.Error as e:
+    sys.exit("server-configure: cannot read the Grafana database: %s" % e)
+password = open(sys.argv[2], "rb").read()
+stored = row and hashlib.pbkdf2_hmac("sha256", password, row[1].encode(), 10000, 50).hex() == row[0]
+sys.exit(0 if stored else 1)
+EOF
+}
+
+# reset_admin_password PASSWORD
+# An existing Grafana database keeps the password it has, so it is set there
+# directly. A new one takes it from the password file. The command sets the
+# password of the user with id 1, the admin that Grafana made, whatever its
+# login is now. It exits with 0 also when it changed nothing, for example
+# because that user is gone, and it confirms nothing when the password
+# already was this one (Grafana 13.4.1). So what the database holds
+# afterwards decides.
+reset_admin_password() {
+  printf '%s' "$1" | runuser -u grafana -- sh -c \
+    'cd /usr/share/grafana && exec grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini admin reset-admin-password --password-from-stdin' \
+    >/dev/null 2>&1 || return 1
+  admin_has_password
+}
+
+# prepare_admin_password SECRET_ID
+# Grafana must never create its admin user with a password that is not in
+# the secret, so unless its database is known to have users, a secret that
+# cannot be read is a failure. The unit then keeps Grafana down and tries
+# again until it succeeds. Once the database has users the admin has a
+# password: a secret that cannot be read then costs only the chance to
+# change it, and Grafana starts.
+prepare_admin_password() {
+  rm -f "$PASSWORD_IS_CURRENT"
+  users=$(has_users)
+  seconds=120
+  [ "$users" != yes ] || seconds=60
+  if password=$(admin_password "$1" "$seconds"); then
+    write_password_file "$password"
+    : >"$PASSWORD_IS_CURRENT"
+    return 0
+  fi
+  [ "$users" = yes ] || die "cannot read or fill the secret $1; Grafana waits for it"
+  warn "cannot use the secret $1; Grafana keeps the admin password it has"
+  # grafana.ini needs the file to exist. A file from an earlier start holds
+  # the password of the secret and stays. Otherwise the file gets a value
+  # that nobody knows, which Grafana uses only if its database is removed
+  # before the next start of this unit sets the password again.
+  if [ ! -e "$PASSWORD_FILE" ]; then
+    unknown_password=$(new_password)
+    write_password_file "$unknown_password"
+  fi
+}
+
+# Runs in a unit of its own that Grafana does not depend on: a password that
+# could not be changed shows as a failed unit, and dashboards and alerts
+# still work.
+configure_password() {
+  [ -e "$PASSWORD_IS_CURRENT" ] ||
+    die "the admin password was not changed: the secret could not be read or was refused"
+  case "$(has_users)" in
+    no) echo "server-configure: Grafana creates its admin user with the password of the secret" ;;
+    yes)
+      password=$(cat "$PASSWORD_FILE")
+      reset_admin_password "$password" ||
+        die "the admin password was not changed: the database does not hold it afterwards; is the user with id 1 still an admin?"
+      echo "server-configure: the admin password is the one of the secret"
+      ;;
+    *) die "the admin password was not changed: the Grafana database cannot be read" ;;
+  esac
+}
+
+# --- Grafana encryption key ------------------------------------------------------
+
+# The value of secret_key in the section [security] of Grafana's defaults.
+default_encryption_key() {
+  awk '/^\[/ { s = $0 } s == "[security]" && $1 == "secret_key" { print $3; exit }' "$GRAFANA_DEFAULTS"
+}
+
+# Grafana encrypts the credentials in its database with this key. It stays
+# beside the database on the data volume, because the one is of no use
+# without the other. A database that was made before this file existed was
+# encrypted with the key that Grafana ships, which is no secret, and keeps
+# it: a new key would make those credentials unreadable.
+ensure_encryption_key() {
+  [ ! -s "$ENCRYPTION_KEY_FILE" ] || return 0
+  case "$(has_users)" in
+    no) k=$(new_password) ;;
+    yes)
+      warn "the Grafana database is older than its encryption key file; it keeps the public default key"
+      k=$(default_encryption_key)
+      [ -n "$k" ] || die "cannot find the default key in $GRAFANA_DEFAULTS"
+      ;;
+    *) die "cannot choose an encryption key: the Grafana database cannot be read" ;;
+  esac
+  write_for_grafana "$ENCRYPTION_KEY_FILE" "$k"
+}
+
+# --- alert notifications ---------------------------------------------------------
+
+# write_notifications TOPIC_ARN
+# With a topic, alerts go to it. Without one, the routing of an earlier
+# setting is removed again.
+write_notifications() {
+  if [ -n "$1" ]; then
+    sed -e "s|@TOPIC_ARN@|$1|" -e "s|@REGION@|$(region_of "$1")|" "$SHARE/grafana/notifications-sns.yaml" >"$NOTIFICATIONS"
+  else
+    cp "$SHARE/grafana/notifications-none.yaml" "$NOTIFICATIONS"
+  fi
+  chown root:grafana "$NOTIFICATIONS"
+  chmod 0640 "$NOTIFICATIONS"
+}
+
+configure_grafana() {
+  name=$(setting QDB_OBS_NAME qdb-observability)
+  secret_id=$(setting QDB_OBS_ADMIN_SECRET_ID '')
+  topic_arn=$(setting QDB_OBS_ALERT_SNS_TOPIC_ARN '')
+  [ -n "$secret_id" ] || die "QDB_OBS_ADMIN_SECRET_ID is not set"
+  address=$(hostname -I | cut -d' ' -f1)
+
+  cat >"$RUN/grafana.env" <<EOF
+GF_SECURITY_ADMIN_USER=$ADMIN_USER
+GF_SERVER_ROOT_URL=http://$address:3000/
+QDB_OBS_NAME=$name
+EOF
+
+  write_notifications "$topic_arn"
+  ensure_encryption_key
+  prepare_admin_password "$secret_id"
+
+  echo "server-configure: alerts to ${topic_arn:-nowhere}"
+}
+
+# --- main ------------------------------------------------------------------------
+
+[ -r "$SETTINGS" ] || die "$SETTINGS is missing; the deployment writes it through cloud-init"
+mountpoint -q "$DATA" || die "$DATA is not mounted"
+
+umask 022
+install -d -m 0755 /run/qdb-observability "$RUN"
+
+case "${1:-}" in
+  storage) configure_storage ;;
+  grafana) configure_grafana ;;
+  password) configure_password ;;
+  *) die "usage: server-configure storage|grafana|password" ;;
+esac

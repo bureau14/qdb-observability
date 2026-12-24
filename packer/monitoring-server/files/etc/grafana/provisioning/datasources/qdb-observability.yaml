@@ -1,0 +1,30 @@
+# Both stores run on this host. The uids are fixed because the dashboards
+# and alert rules refer to them.
+apiVersion: 1
+
+# The Grafana database outlives the image: a datasource that a later image no
+# longer has here is removed from it, provided that Grafana started at least
+# twice with it: the first start does not record the datasource as removable.
+prune: true
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://127.0.0.1:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      httpMethod: POST
+      # The interval at which Alloy scrapes on the nodes.
+      timeInterval: 15s
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://127.0.0.1:3100
+    editable: false
+    jsonData:
+      maxLines: 1000

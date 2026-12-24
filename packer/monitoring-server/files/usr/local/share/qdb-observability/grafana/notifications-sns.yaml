@@ -1,0 +1,28 @@
+# Installed as /etc/grafana/provisioning/alerting/notifications.yaml by
+# server-configure when an SNS topic is set. Grafana signs the request with
+# the credentials of the instance role.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: sns
+    receivers:
+      - uid: qdb-observability-sns
+        type: sns
+        settings:
+          topic_arn: "@TOPIC_ARN@"
+          sigv4:
+            region: "@REGION@"
+
+policies:
+  - orgId: 1
+    receiver: sns
+    # One message per host: a host that fails trips several rules at once.
+    # Alerts without an instance share the message of their cluster.
+    group_by:
+      - grafana_folder
+      - cluster
+      - instance
+    group_wait: 30s
+    group_interval: 2m
+    repeat_interval: 4h
