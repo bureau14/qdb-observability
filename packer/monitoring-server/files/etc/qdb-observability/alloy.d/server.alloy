@@ -23,7 +23,7 @@ loki.relabel "monitoring" {
 
 loki.source.journal "monitoring" {
   // Several matches on one field mean any of them.
-  matches       = "_SYSTEMD_UNIT=prometheus.service _SYSTEMD_UNIT=loki.service _SYSTEMD_UNIT=grafana-server.service _SYSTEMD_UNIT=qdb-observability-server.service _SYSTEMD_UNIT=qdb-observability-grafana.service"
+  matches       = "_SYSTEMD_UNIT=prometheus.service _SYSTEMD_UNIT=loki.service _SYSTEMD_UNIT=grafana-server.service _SYSTEMD_UNIT=qdb-observability-server.service _SYSTEMD_UNIT=qdb-observability-grafana.service _SYSTEMD_UNIT=qdb-observability-grafana-password.service"
   max_age       = "12h"
   labels        = {source = "monitoring"}
   relabel_rules = loki.relabel.monitoring.rules
