@@ -36,7 +36,8 @@
 # - A changed ingress source replaces its rule. Terraform changes the rule in
 #   place.
 # - A move to another zone or KMS key fails during the update, which is then
-#   rolled back. Terraform refuses it at plan time.
+#   rolled back. Terraform refuses it at plan time. When the key setting is
+#   emptied later, Terraform leaves the volumes with the key they have.
 # - The output InstanceId does not exist while the instance is disabled. In
 #   Terraform its value is null.
 # - Security group rules and the instance profile have no tags, because their
