@@ -12,10 +12,19 @@ remove_build_files() {
   rm -rf /var/lib/apt/lists/*
 }
 
-# An instance started from the image registers with SSM by itself.
+# An instance started from the image registers with SSM by itself. An agent
+# that still runs could write its registration again, so a stop that fails
+# fails the build.
 reset_ssm_agent() {
-  systemctl stop amazon-ssm-agent.service || true
+  systemctl stop amazon-ssm-agent.service
   rm -rf /var/lib/amazon/ssm/*
+}
+
+# Instances must not share a seed. The service writes a new one when it
+# stops, also at the shutdown before the capture, so it is stopped first.
+remove_random_seed() {
+  systemctl stop systemd-random-seed.service
+  rm -f /var/lib/systemd/random-seed
 }
 
 # cloud-init then treats the first boot of the image as a first boot: it
@@ -29,9 +38,11 @@ remove_ssh_keys() {
   find /root /home -name authorized_keys -delete
 }
 
+# From here on the journal goes to /run, which the image does not contain. The
+# directory stays: with it an instance keeps its journal on disk.
 remove_logs_and_history() {
-  journalctl --rotate
-  journalctl --vacuum-time=1s
+  journalctl --relinquish-var
+  if [ -d /var/log/journal ]; then find /var/log/journal -mindepth 1 -delete; fi
   find /var/log -type f -exec truncate -s 0 {} +
   find /root /home -name .bash_history -delete
 }
@@ -39,6 +50,7 @@ remove_logs_and_history() {
 remove_build_files
 reset_ssm_agent
 reset_cloud_init
+remove_random_seed
 remove_ssh_keys
 remove_logs_and_history
 sync
