@@ -17,6 +17,7 @@ export NEEDRESTART_SUSPEND=1
 
 BUILD_DIR=/tmp/qdb-observability-build
 LIB=usr/local/lib/qdb-observability
+SHARE=usr/local/share/qdb-observability
 
 install_packages() {
   # xfsprogs and nvme-cli: the data volume. awscli: the Grafana admin secret.
@@ -65,6 +66,14 @@ install_files() {
   install -d -o root -g root -m 0755 /var/lib/observability
 }
 
+# The name of a device unit holds backslashes, which a checkout on Windows
+# cannot store, so the drop-in gets its place here and not under files/.
+install_device_timeout() {
+  unit=$(systemd-escape --path --suffix=device /dev/disk/by-label/qdb-obs-data)
+  install -D -o root -g root -m 0644 "$BUILD_DIR/files/$SHARE/systemd/data-volume-device.conf" \
+    "/etc/systemd/system/$unit.d/qdb-observability.conf"
+}
+
 enable_services() {
   systemctl daemon-reload
   systemctl enable qdb-observability-server.service prometheus.service loki.service grafana-server.service
@@ -75,4 +84,5 @@ install_node_component
 install_grafana_and_loki
 install_prometheus
 install_files
+install_device_timeout
 enable_services
