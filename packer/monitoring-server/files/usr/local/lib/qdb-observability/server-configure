@@ -87,7 +87,7 @@ configure_storage() {
   xfs_growfs "$DATA" >/dev/null 2>&1 || warn "could not grow the filesystem on $DATA"
 
   data_directory prometheus prometheus prometheus
-  data_directory loki loki nogroup
+  data_directory loki loki loki
   data_directory grafana grafana grafana
 
   sed "s|@METRICS_RETENTION@|${metrics_days}d|" "$SHARE/prometheus/prometheus.yml" >"$RUN/prometheus.yml"

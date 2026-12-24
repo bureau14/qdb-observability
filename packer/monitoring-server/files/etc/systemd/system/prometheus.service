@@ -2,8 +2,10 @@
 Description=Prometheus
 Documentation=https://prometheus.io/docs/
 Requires=qdb-observability-server.service
-After=qdb-observability-server.service
-RequiresMountsFor=/var/lib/observability
+# Stops with the mount: without it Prometheus would go on writing to a volume
+# that is gone.
+BindsTo=var-lib-observability.mount
+After=qdb-observability-server.service var-lib-observability.mount
 
 [Service]
 User=prometheus
@@ -17,10 +19,28 @@ ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=5
 LimitNOFILE=65536
+
+# Reads its configuration, writes its own directory and talks TCP. The same
+# list is in the drop-in of loki.service.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/observability/prometheus
+CapabilityBoundingSet=
 NoNewPrivileges=yes
-ProtectSystem=full
 ProtectHome=yes
 PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

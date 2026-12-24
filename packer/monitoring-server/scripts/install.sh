@@ -31,6 +31,9 @@ install_node_component() {
 }
 
 install_grafana_and_loki() {
+  # The Loki package keeps a user that exists. The one that it makes itself
+  # has no group of its own.
+  useradd --system --user-group --no-create-home --shell /usr/sbin/nologin loki
   apt-get install -y -q "grafana=$GRAFANA_VERSION" "loki=$LOKI_VERSION"
   # The Loki package starts Loki at once, with storage under /tmp.
   systemctl stop loki.service
