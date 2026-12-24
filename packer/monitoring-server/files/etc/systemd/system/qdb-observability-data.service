@@ -5,6 +5,8 @@ Documentation=https://github.com/bureau14/qdb-observability
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# The deployment attaches the volume after the instance has started.
+# The deployment attaches the volume after the instance has started. The
+# script waits 600 seconds for it. data-volume-device.conf gives the device
+# that the mount waits for the same time as this unit.
 TimeoutStartSec=660
 ExecStart=/usr/local/lib/qdb-observability/data-volume-prepare
