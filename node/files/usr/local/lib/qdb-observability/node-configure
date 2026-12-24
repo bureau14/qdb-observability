@@ -30,11 +30,16 @@ die() {
   exit 1
 }
 
+[ -f "$SETTINGS" ] || die "$SETTINGS does not exist"
+# Read once and checked here: a failed read later on would look like a setting
+# that is absent, and quietly give its default.
+settings=$(cat "$SETTINGS") || die "cannot read $SETTINGS"
+
 # setting NAME DEFAULT
 # The value of the last NAME=value line. The file is read and never sourced,
 # so a value cannot run code.
 setting() {
-  v=$(sed -n "s/^$1=//p" "$SETTINGS" | tail -n 1)
+  v=$(printf '%s\n' "$settings" | sed -n "s/^$1=//p" | tail -n 1)
   printf '%s' "${v:-$2}"
 }
 
@@ -43,7 +48,8 @@ exists() {
 }
 
 # enabled NAME PROBE
-# true or false. The default, auto, is true when the file PROBE exists.
+# true or false. The default, auto, is true when the file PROBE exists. A bad
+# value is reported and does not stop the host metrics.
 enabled() {
   case "$(setting "$1" auto)" in
     true) echo true ;;
@@ -53,6 +59,25 @@ enabled() {
       warn "$1 must be true, false or auto; using auto"
       exists "$2"
       ;;
+  esac
+}
+
+write_probe() {
+  v=$(setting QDB_OBS_WRITE_PROBE false)
+  case "$v" in
+    true | false) echo "$v" ;;
+    *)
+      warn "QDB_OBS_WRITE_PROBE must be true or false; using false"
+      echo false
+      ;;
+  esac
+}
+
+# The collector and its metrics have no authentication.
+warn_unless_loopback() {
+  case "$1" in
+    127.* | localhost:* | "[::1]:"*) ;;
+    *) warn "QDB_OBS_COLLECTOR_ADDRESS $1 is not a loopback address: other hosts may read the statistics" ;;
   esac
 }
 
@@ -153,6 +178,7 @@ write_collector_key() {
 write_collector_env() {
   [ -f "$LIB/libqdb_api.so" ] ||
     warn "the C API library is missing, so the collector cannot start: run install.sh with --qdb-version"
+  warn_unless_loopback "$collector_address"
   cat >"$RUN/collector.env" <<EOF
 QDB_OBS_NODE_URI=$(setting QDB_OBS_NODE_URI auto)
 QDB_OBS_QDBD_CONFIG=$(setting QDB_OBS_QDBD_CONFIG /etc/qdb/qdbd.conf)
@@ -160,13 +186,11 @@ QDB_OBS_CLUSTER_PUBLIC_KEY_FILE=$(setting QDB_OBS_CLUSTER_PUBLIC_KEY_FILE /usr/s
 QDB_OBS_USER_SECURITY_FILE=$KEY
 QDB_OBS_COLLECTOR_ADDRESS=$collector_address
 QDB_OBS_API_LIBRARY=$LIB/libqdb_api.so
-QDB_OBS_WRITE_PROBE=$(setting QDB_OBS_WRITE_PROBE false)
+QDB_OBS_WRITE_PROBE=$(write_probe)
 EOF
 }
 
 # --- main ------------------------------------------------------------------------
-
-[ -f "$SETTINGS" ] || die "$SETTINGS does not exist"
 
 if [ "${1:-}" = collector-key ]; then
   write_collector_key
