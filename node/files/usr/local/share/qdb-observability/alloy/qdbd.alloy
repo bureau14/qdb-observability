@@ -5,6 +5,7 @@
 prometheus.scrape "qdbd" {
   targets = [{
     __address__ = sys.env("QDB_OBS_COLLECTOR_ADDRESS"),
+    cluster     = sys.env("QDB_OBS_CLUSTER"),
     instance    = sys.env("QDB_OBS_HOST"),
   }]
   job_name        = "qdbd"

@@ -15,6 +15,9 @@ prometheus.remote_write "server" {
     url = sys.env("QDB_OBS_REMOTE_WRITE_URL")
   }
 
+  // For a fragment that sets no cluster on its targets. An external label
+  // does not replace a label that is already there, so the scrapes of this
+  // component set the cluster themselves: a target label does win.
   external_labels = {
     cluster = sys.env("QDB_OBS_CLUSTER"),
   }
@@ -47,6 +50,11 @@ discovery.relabel "host" {
   rule {
     target_label = "instance"
     replacement  = sys.env("QDB_OBS_HOST")
+  }
+
+  rule {
+    target_label = "cluster"
+    replacement  = sys.env("QDB_OBS_CLUSTER")
   }
 
   // The exporter names its own job, which would win over job_name below.
