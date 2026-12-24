@@ -5,13 +5,18 @@ locals {
   tags = merge(var.tags, { Name = var.name })
 }
 
+# Both names get a random suffix. SNS and SQS answer a create call for a name
+# that exists with the existing topic or queue, so with fixed names two
+# deployments in one account would share them, and the destroy of one would
+# take them from the other.
+
 resource "aws_sns_topic" "alerts" {
-  name = var.name
-  tags = local.tags
+  name_prefix = "${var.name}-"
+  tags        = local.tags
 }
 
 resource "aws_sqs_queue" "alerts" {
-  name                      = var.name
+  name_prefix               = "${var.name}-"
   message_retention_seconds = 86400
   tags                      = local.tags
 }
