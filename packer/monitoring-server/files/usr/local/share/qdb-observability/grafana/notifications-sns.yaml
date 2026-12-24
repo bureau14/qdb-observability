@@ -17,10 +17,12 @@ contactPoints:
 policies:
   - orgId: 1
     receiver: sns
+    # One message per host: a host that fails trips several rules at once.
+    # Alerts without an instance share the message of their cluster.
     group_by:
       - grafana_folder
-      - alertname
       - cluster
+      - instance
     group_wait: 30s
     group_interval: 2m
     repeat_interval: 4h
