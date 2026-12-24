@@ -70,3 +70,38 @@ prometheus.scrape "host" {
   scrape_interval = "15s"
   forward_to      = [prometheus.remote_write.server.receiver]
 }
+
+// --- metrics of Alloy itself -------------------------------------------------
+//
+// What a healthy host scrape does not tell: metrics that wait or were dropped
+// (prometheus_remote_storage_*), log entries that were dropped
+// (loki_write_dropped_entries_total) and how far each log file was read
+// (loki_source_file_*).
+
+prometheus.exporter.self "alloy" { }
+
+discovery.relabel "alloy" {
+  targets = prometheus.exporter.self.alloy.targets
+
+  rule {
+    target_label = "instance"
+    replacement  = sys.env("QDB_OBS_HOST")
+  }
+
+  rule {
+    target_label = "cluster"
+    replacement  = sys.env("QDB_OBS_CLUSTER")
+  }
+
+  rule {
+    target_label = "job"
+    replacement  = "alloy"
+  }
+}
+
+prometheus.scrape "alloy" {
+  targets         = discovery.relabel.alloy.output
+  job_name        = "alloy"
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.server.receiver]
+}
