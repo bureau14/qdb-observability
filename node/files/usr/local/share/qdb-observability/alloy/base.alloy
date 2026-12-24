@@ -10,6 +10,11 @@ logging {
 
 // --- destinations: the monitoring server ----------------------------------
 
+//
+// While the server cannot be reached, metrics wait in a write-ahead log on
+// disk. It is cleaned up every two hours, and what waits can be lost then. A
+// restarted Alloy sends only samples taken after its start.
+
 prometheus.remote_write "server" {
   endpoint {
     url = sys.env("QDB_OBS_REMOTE_WRITE_URL")
@@ -31,6 +36,10 @@ loki.write "server" {
     // tried again without limit and reading the logs waits. The default of
     // ten tries gives the batch up after some eight minutes. A batch that
     // the server refuses with another 4xx is dropped at once.
+    //
+    // The waiting batches are in memory only (up to 10 MiB): stopping Alloy
+    // during an outage loses them. The write-ahead log of loki.write would
+    // keep them, but it is experimental in this version of Alloy.
     max_backoff_retries = 0
   }
 

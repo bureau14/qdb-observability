@@ -26,8 +26,9 @@ prometheus.scrape "rest" {
 //
 // qdb_rest logs JSON lines to stdout: {"time": ..., "level": "INFO", "msg": ...}.
 // The unit of the package appends stdout to a file. A unit that leaves
-// stdout alone sends it to the journal. Both are followed, and a host has
-// one of the two.
+// stdout alone sends it to the journal. Both are followed: systemd sends the
+// output of a unit to one of the two, so no line arrives twice. Of the
+// journal, only the last 12 hours are read when Alloy starts.
 
 local.file_match "rest" {
   path_targets = [

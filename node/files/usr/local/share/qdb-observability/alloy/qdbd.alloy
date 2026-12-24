@@ -19,7 +19,9 @@ prometheus.scrape "qdbd" {
 // qdbd writes qdbd.log (tab separated: timestamp, pid, tid, level, message)
 // or, with local.logger.json_file_output, qdbd.json (one object per line).
 // Only the live files are followed. The copies qdbd renames at startup and
-// the ones logrotate makes have other names.
+// the ones logrotate makes have other names. While Alloy runs it reads a
+// renamed file to its end first. Lines that were not read when a file was
+// renamed while Alloy was stopped are lost.
 
 local.file_match "qdbd" {
   path_targets = [
