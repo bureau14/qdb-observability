@@ -13,7 +13,7 @@ This is a prototype. It runs on Debian 13 and has been tested with QuasarDB
  QuasarDB node (any number)                     monitoring server (one)
 +----------------------------------+           +---------------------------+
 | qdbd                             |           | Prometheus  :9090         |
-|  ^ C API, loopback               |  metrics  |   remote-write receiver   |
+|  ^ C API, this node only         |  metrics  |   remote-write receiver   |
 | qdb-stats-collector :9471        | --------> |                           |
 |  ^ scrape                        |           | Loki        :3100         |
 | Grafana Alloy                    |   logs    |                           |
@@ -40,16 +40,21 @@ root. From a Packer template:
 
 ```hcl
 provisioner "shell" {
-  inline = ["mkdir -p /tmp/qdb-observability-node"]
+  # Fails when the directory exists, so that nobody can prepare it.
+  inline = ["mkdir -m 0700 /tmp/qdb-observability-node"]
 }
 
 provisioner "file" {
-  source      = "qdb-observability/node/"
+  # A checkout of this repository next to the template.
+  source      = "${path.root}/qdb-observability/node/"
   destination = "/tmp/qdb-observability-node"
 }
 
 provisioner "shell" {
-  inline = ["sudo sh /tmp/qdb-observability-node/install.sh --qdb-version 3.14.4"]
+  inline = [
+    "sudo sh /tmp/qdb-observability-node/install.sh --qdb-version 3.14.4",
+    "rm -rf /tmp/qdb-observability-node",
+  ]
 }
 ```
 
@@ -58,6 +63,13 @@ without `qdbd`, such as a host that only runs `qdb_rest`. The installer adds
 Grafana Alloy, the statistics collector and, with `--qdb-version`, the
 QuasarDB C API library of that version (36 MB). It enables its services and
 starts nothing: without the settings file below the component stays idle.
+
+Running the installer again updates the installation. When that upgrades
+Alloy, the Alloy package restarts a running Alloy. The installer refuses a
+host that already has an Alloy configuration or service override of its own,
+or an account `qdbobs` that is not a system account without a login shell.
+It adds the Grafana package repository to the host, as
+`/etc/apt/sources.list.d/grafana.list`.
 
 ### At deployment
 
@@ -74,18 +86,18 @@ write_files:
       QDB_OBS_USER_SECURITY_SECRET_ID=arn:aws:secretsmanager:...
 ```
 
-| Setting                           | Default                                      | Meaning                                                                                         |
-| --------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `QDB_OBS_SERVER`                  | required                                     | Address of the monitoring server                                                                |
-| `QDB_OBS_CLUSTER`                 | `quasardb`                                   | Value of the `cluster` label                                                                    |
-| `QDB_OBS_HOST`                    | the hostname                                 | Value of the `instance` label of metrics and the `host` label of logs                           |
-| `QDB_OBS_QDBD`                    | `auto`                                       | Collect from `qdbd`: `true`, `false`, or `auto` when `/usr/bin/qdbd` exists                     |
-| `QDB_OBS_REST`                    | `auto`                                       | Collect from `qdb_rest`, likewise                                                               |
-| `QDB_OBS_USER_SECURITY_SECRET_ID` | none                                         | Secrets Manager secret that holds the monitoring user's security file                           |
-| `QDB_OBS_USER_SECURITY_FILE`      | `/etc/qdb-observability/monitoring-user.key` | The same as a file on the node, used when no secret is set. When it is set, the file must exist |
-| `QDB_OBS_CLUSTER_PUBLIC_KEY_FILE` | `/usr/share/qdb/cluster_public.key`          | Public key of a secured cluster                                                                 |
-| `QDB_OBS_NODE_URI`                | `auto`                                       | Address of the local node; `auto` reads it from `qdbd.conf`                                     |
-| `QDB_OBS_WRITE_PROBE`             | `false`                                      | Also write and remove one entry per scrape and report `qdb_node_writable`                       |
+| Setting                           | Default                                      | Meaning                                                                                                                                        |
+| --------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `QDB_OBS_SERVER`                  | required, unless both URLs below are set     | Address of the monitoring server                                                                                                               |
+| `QDB_OBS_CLUSTER`                 | `quasardb`                                   | Value of the `cluster` label                                                                                                                   |
+| `QDB_OBS_HOST`                    | the hostname                                 | Value of the `instance` label of metrics and the `host` label of logs. Unique in the cluster: two hosts with one name mix their data           |
+| `QDB_OBS_QDBD`                    | `auto`                                       | Collect from `qdbd`: `true`, `false`, or `auto` when `/usr/bin/qdbd` exists                                                                    |
+| `QDB_OBS_REST`                    | `auto`                                       | Collect from `qdb_rest`, likewise                                                                                                              |
+| `QDB_OBS_USER_SECURITY_SECRET_ID` | none                                         | Secrets Manager secret that holds the monitoring user's security file                                                                          |
+| `QDB_OBS_USER_SECURITY_FILE`      | `/etc/qdb-observability/monitoring-user.key` | The same as a file on the node, used when no secret is set. When it is set, the file must exist                                                |
+| `QDB_OBS_CLUSTER_PUBLIC_KEY_FILE` | `/usr/share/qdb/cluster_public.key`          | Public key of a secured cluster                                                                                                                |
+| `QDB_OBS_NODE_URI`                | `auto`                                       | Address of the local node, one only; `auto` reads it from `qdbd.conf`, where it can be an address, an interface or a hostname                  |
+| `QDB_OBS_WRITE_PROBE`             | `false`                                      | Also write and remove one entry per scrape in the node's local storage and report `qdb_node_writable`. It does not test a write to the cluster |
 
 For other paths and ports:
 
@@ -101,18 +113,76 @@ For other paths and ports:
 | `QDB_OBS_REST_METRICS_SCHEME`  | `https`                                 | `http` for a `qdb_rest` without TLS    |
 | `QDB_OBS_COLLECTOR_ADDRESS`    | `127.0.0.1:9471`                        | Where the statistics collector listens |
 
-Reading from Secrets Manager needs the `aws` command on the node and
-`secretsmanager:GetSecretValue` on that secret in the node's role.
+The collector has no authentication, so leave `QDB_OBS_COLLECTOR_ADDRESS` on
+the loopback interface. The certificate at `QDB_OBS_REST_METRICS_ADDRESS` is
+not verified, because `qdb_rest` makes its own, so that address too belongs on
+the node itself.
+
+Changed settings take effect with:
+
+```sh
+sudo systemctl restart qdb-observability-node alloy qdb-stats-collector
+```
 
 A node without a key, one where neither setting is given and the default
 file does not exist, is read as a cluster that is not secured.
 
-A problem with QuasarDB does not stop the rest. While the key cannot be
-read or `qdbd` does not answer, the host metrics and the logs keep flowing
-and the node counts as down. The collector reads the key again whenever it
-starts: every 15 seconds while the key cannot be read, and after 20 failed
-scrapes in a row, about five minutes. A key that was replaced therefore
-takes effect by itself.
+A problem with QuasarDB does not stop the rest. While `qdbd` does not answer
+or refuses the key, the host metrics and the logs keep flowing and the
+collector reports `qdb_up 0`. While the key cannot be read at all, the
+collector does not start: there is no `qdb_up`, and `up{job="qdbd"}` is 0.
+
+To see why a node reports nothing:
+
+```sh
+systemctl status qdb-observability-node alloy qdb-stats-collector
+journalctl -b -u qdb-observability-node -u alloy -u qdb-stats-collector
+curl -s http://127.0.0.1:9471/metrics | grep -E '^qdb_(up|collector)'
+```
+
+### The key on the node
+
+Reading from Secrets Manager needs the `aws` command on the node and
+`secretsmanager:GetSecretValue` on that secret in the node's role. A secret
+under a customer managed KMS key also needs `kms:Decrypt` on that key.
+
+The key is read as root at every start of the collector, and handed over as a
+copy in memory, `/run/qdb-observability/user-security.key`, that only the
+account `qdbobs` and root can read. The copy is removed when the collector
+stops. Two things around it are yours to protect:
+
+- A key that is given as a file: make it readable by root only
+  (`chmod 0600`). The installer and the collector do not check that.
+- The node's role: every process that can reach the instance metadata service
+  can use the role, and so read the secret. This component adds no firewall
+  rule against that, because it is installed into images whose other programs
+  may need the role.
+
+To replace the key, add the new user to QuasarDB, change the secret or the
+file, and restart the collector on every node with
+`sudo systemctl restart qdb-stats-collector`. Remove the old user after that.
+A collector with a working connection does not notice a new key by itself.
+Only when the old key is refused does it read the key again: after 20 failed
+scrapes in a row, about five minutes. A key that could not be read is tried
+again every 15 seconds.
+
+### With another monitoring server
+
+The node component needs nothing else from this repository. It can push to
+any Prometheus and Loki:
+
+```
+QDB_OBS_REMOTE_WRITE_URL=http://prometheus.example.com:9090/api/v1/write
+QDB_OBS_LOKI_URL=http://loki.example.com:3100/loki/api/v1/push
+QDB_OBS_CLUSTER=production
+QDB_OBS_HOST=node-1
+```
+
+Prometheus accepts the metrics only when it runs with
+`--web.enable-remote-write-receiver`. The nodes must reach both addresses. No
+setting exists for credentials. An `.alloy` file in
+`/etc/qdb-observability/alloy.d` is loaded next to the configuration of this
+component and can collect more.
 
 ### The monitoring user
 
@@ -157,13 +227,37 @@ Prometheus' `up` at 1, so a down node is silent. Because the exporter reads
 every node in one pass and one unreachable node fails the pass, on a cluster
 it goes silent for all nodes at once.
 
-Metric names map one to one onto the statistic names in the QuasarDB
-documentation: `requests.total_count` is `qdb_requests_total_count`. Two
-kinds of name segment become labels, so that queries can aggregate:
+Metric names follow the statistic names in the QuasarDB documentation:
+`requests.total_count` is `qdb_requests_total_count`. The name gets the prefix
+`qdb_`, and every character other than a letter, a digit or `_` becomes `_`.
+Two kinds of name segment become labels, so that queries can aggregate:
 `uid_<n>` becomes `uid="<n>"` and `pipe_<n>` becomes `pipe="<n>"`. A
-statistic of type `label` becomes `<name>_info{value="..."} 1`. The collector
-adds `qdb_up`, `qdb_collector_statistics` and
+statistic of type `label` becomes `<name>_info{value="..."} 1`.
+
+The names therefore do not follow the Prometheus conventions: a counter does
+not end in `_total`, a gauge can end in `_count`, and a value keeps the unit
+of QuasarDB, which its `# HELP` line names. The mapping is also not
+reversible: `a.b` and `a_b` would both be `qdb_a_b`. The first one is then
+kept and the other one is counted as skipped.
+
+The collector adds metrics of its own:
+
+| Metric                                  | Meaning                                                                              |
+| --------------------------------------- | ------------------------------------------------------------------------------------ |
+| `qdb_up`                                | 1 when statistics were read. 0 when none could be read within 8 seconds              |
+| `qdb_node_writable`                     | Only with the write probe: 1 when an entry was written and removed                   |
+| `qdb_collector_statistics`              | Statistics in this scrape                                                            |
+| `qdb_collector_skipped_statistics`      | Statistics that the node lists and this scrape left out; the journal names up to ten |
+| `qdb_collector_statistics_truncated`    | 1 when the node lists more than the 100,000 entries that the collector reads         |
+| `qdb_collector_scrape_duration_seconds` | Time spent reading                                                                   |
+
+A failed scrape has only `qdb_up`, `qdb_collector_statistics` and
 `qdb_collector_scrape_duration_seconds`.
+
+The number of series grows with the QuasarDB users and pipes, because each
+one has samples of its own. Where a statistic exists both in total and per
+user, the metric holds both, so a sum over it counts twice: select `uid=""`
+for the total.
 
 The monitoring user needs no privileges: live, a user created with
 `--privileges=0` reads every statistic.
@@ -172,15 +266,27 @@ The monitoring user needs no privileges: live, a user created with
 
 Promtail reached end of life on 2026-03-02 and Grafana Agent before it.
 Alloy is the Grafana agent that is maintained. It also replaces a separate
-node_exporter and scrapes the collector, so a node runs one agent.
+node_exporter and scrapes the collector, so a node runs one agent. Its own
+metrics are collected as `job="alloy"`: what waits, what was dropped and how
+far each log file was read.
 
 Its cost, measured live: 413 MB installed and about 250 MB resident.
 
 Three logs are followed, each with its timestamp and level parsed: the
-`qdbd` log (text or JSON), the RocksDB `LOG`, whose multi-line entries stay
-together, and the `qdb_rest` log. The `qdb-rest` package appends that log to
-`/var/log/qdb/qdb_rest.log`; a unit that leaves stdout alone sends it to the
-journal. Both places are followed.
+`qdbd` log (text or JSON), the RocksDB `LOG` and the `qdb_rest` log. The
+`qdb-rest` package appends that log to `/var/log/qdb/qdb_rest.log`; a unit
+that leaves stdout alone sends it to the journal. Both places are followed,
+and a line is in one of them only. Of the journal, the last 12 hours are read
+when Alloy starts.
+
+The limits of the parsing:
+
+- An entry without a readable timestamp gets the time it was read at, and one
+  without a known level gets `level="unknown"`, or `info` in the RocksDB log.
+- Lines that belong together become one entry, up to 128 lines for `qdbd` and
+  2000 for RocksDB. A longer entry, or one with a pause of more than 3 seconds
+  in it, is split.
+- An entry is cut off at 250 KiB, because Loki refuses more than 256 KB.
 
 ### Transport: nodes push
 
@@ -189,6 +295,25 @@ push API. The server needs no list of nodes and no service discovery, and a
 replaced node appears by itself. One security group covers ingestion: the
 server deployment creates an "ingest clients" group, and whatever carries
 it may push.
+
+Prometheus documents its remote-write receiver as meant for specific
+low-volume uses, not as a replacement for scraping. This stack relies on it
+for one cluster and one small server.
+
+What is lost when something stops:
+
+| Event                                | Metrics                                                                                                                                       | Logs                                                                                        |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| The server is away, Alloy runs       | Wait on disk and are sent later. The disk buffer is cleaned up every 2 hours, so samples can be lost from then on, and after 8 hours they are | Reading stops until the server is back. Lost only when a file is renamed twice in that time |
+| Alloy or the node restarts meanwhile | Samples that were not sent yet are lost                                                                                                       | Up to 10 MiB that was read and not sent is lost                                             |
+| Alloy is killed                      | The last seconds can be lost                                                                                                                  | The last lines can be sent twice                                                            |
+
+Log rotation: Alloy follows a file by its path, and reads a renamed file to
+its end before it goes on with the new one. It does not look at rotated
+copies. What it had not read when a file was renamed while Alloy was stopped
+is lost, and so is what a rotation by `copytruncate` cuts off before it was
+read. After such a rename, a new file that is already longer than the old
+position is read from that position on.
 
 The price of pushing is that a host that disappears completely sends
 nothing, not even a failure. The "down" alert rules therefore ask which
