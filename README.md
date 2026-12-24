@@ -252,6 +252,56 @@ qdb_user_add -u monitoring --uid 10 --privileges 0 \
   -p /etc/qdb/users.conf -s monitoring-user.key
 ```
 
+## Dashboards and alerts
+
+Grafana shows four dashboards in the folder "QuasarDB":
+
+- **Cluster overview**: which nodes are up, requests, sessions, storage,
+  memory, RocksDB health, license, and the latest warnings and errors.
+- **Node**: one host in depth, QuasarDB statistics and host resources. It
+  serves every host that reports; the QuasarDB part stays empty for a host
+  without `qdbd`.
+- **REST API**: request rates, latencies, errors, sessions and the process.
+- **Logs**: every log line, by cluster, host, source and level.
+
+The alert rules are in
+`packer/monitoring-server/files/etc/grafana/provisioning/alerting/rules.yaml`:
+
+| Rule                                         | Fires when                                                    |
+| -------------------------------------------- | ------------------------------------------------------------- |
+| QuasarDB node down                           | A node known during the last day is not up for a minute       |
+| Host not reporting                           | A host seen during the last day sent nothing for four minutes |
+| QuasarDB REST API down                       | A `qdb_rest` known during the last day is not up for a minute |
+| QuasarDB REST API cannot reach the cluster   | The circuit breaker of `qdb_rest` is open                     |
+| QuasarDB sessions nearly exhausted           | More than 90% of a node's sessions are in use                 |
+| QuasarDB requests failing                    | More than 5% of a node's requests fail                        |
+| RocksDB background errors                    | A flush or compaction failed since `qdbd` started             |
+| RocksDB slows down writes                    | RocksDB limits the write rate                                 |
+| QuasarDB license expires soon                | Fewer than 30 days are left                                   |
+| QuasarDB REST API answers with server errors | More than 5% of the answers are 5xx                           |
+| Disk space low                               | A filesystem has less than 15% free                           |
+| CPU usage high                               | More than 90% for five minutes                                |
+| Memory low                                   | Less than 10% available                                       |
+| Errors in the QuasarDB log                   | `qdbd` logged a line of level error or above                  |
+| Errors in the RocksDB log                    | The RocksDB log has a line of level error or above            |
+
+With `alert_sns_topic_arn` set, every alert and every recovery is published
+to that topic. Without it the rules still show their state in Grafana. In
+the test, the message for a stopped `qdbd` reached the topic two minutes
+after the stop, and the recovery two minutes after the start.
+
+Two things to know about the numbers, both seen on QuasarDB 3.14.4:
+
+- The RocksDB totals for flush and compaction bytes and for background
+  errors keep growing between events. The dashboards therefore show a
+  read and write rate from other statistics, and "errors or none" where a
+  count would mislead.
+- `qdbd` reports as used memory everything that is not free, the page cache
+  included. The host's "Memory used" is the lower, more useful number.
+
+Dashboards and rules are files in the image. To change one, change the file
+and build a new image.
+
 ## Decisions
 
 Each decision names the evidence that settled it. "Live" means a command run
@@ -416,6 +466,12 @@ node still has it:
 Prometheus deletes its oldest metrics before their retention ends when it
 fills half of the data volume. Loki limits its logs by age only, so the
 volume must be large enough for them.
+
+### Alerts: Grafana-managed rules
+
+Grafana evaluates the rules and sends the notifications. One rule engine
+covers both Prometheus and Loki queries, the SNS contact point signs with
+the instance role, and no further daemon runs on the server.
 
 ### Versions
 

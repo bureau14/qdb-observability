@@ -1,0 +1,13 @@
+# The dashboards are files in the image. To change one, change the file in
+# the repository and build a new image.
+apiVersion: 1
+
+providers:
+  - name: qdb-observability
+    folder: QuasarDB
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /usr/local/share/qdb-observability/dashboards

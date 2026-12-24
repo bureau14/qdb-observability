@@ -1,0 +1,1569 @@
+{
+  "id": null,
+  "uid": "qdb-rest-api",
+  "title": "QuasarDB / REST API",
+  "description": "State, traffic, latency and resources of the QuasarDB REST API (qdb_rest).",
+  "tags": ["quasardb"],
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 42,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "timepicker": {},
+  "annotations": { "list": [] },
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "QuasarDB dashboards",
+      "tags": ["quasardb"],
+      "asDropdown": false,
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "icon": "external link",
+      "tooltip": "",
+      "url": ""
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "cluster",
+        "label": "Cluster",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": {
+          "refId": "cluster",
+          "qryType": 1,
+          "query": "label_values(up{job=\"qdb_rest\"}, cluster)"
+        },
+        "definition": "label_values(up{job=\"qdb_rest\"}, cluster)",
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "hide": 0,
+        "multi": false,
+        "includeAll": false,
+        "options": [],
+        "current": {}
+      },
+      {
+        "name": "rest_host",
+        "label": "Host",
+        "description": "Not named host, because the dashboard links pass on every variable by name and a database node is not a REST host.",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": {
+          "refId": "rest_host",
+          "qryType": 1,
+          "query": "label_values(up{job=\"qdb_rest\", cluster=\"$cluster\"}, instance)"
+        },
+        "definition": "label_values(up{job=\"qdb_rest\", cluster=\"$cluster\"}, instance)",
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "hide": 0,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+",
+        "options": [],
+        "current": { "text": ["All"], "value": ["$__all"] }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "State",
+      "collapsed": false,
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 1 },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "REST API",
+      "description": "Whether the last scrape of the REST API succeeded. When the whole host is gone it shows no data.",
+      "gridPos": { "x": 0, "y": 1, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "expr": "up{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"}",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "Down", "color": "red", "index": 0 },
+                "1": { "text": "Up", "color": "green", "index": 1 }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Version",
+      "description": "Every version that runs on the selected hosts. Two entries mean that the hosts differ.",
+      "gridPos": { "x": 6, "y": 1, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "expr": "count by (version) (qdb_rest_build_info{cluster=\"$cluster\", instance=~\"$rest_host\"})",
+          "legendFormat": "{{version}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "color": { "mode": "fixed", "fixedColor": "text" } },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Uptime",
+      "gridPos": { "x": 12, "y": 1, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "expr": "time() - process_start_time_seconds{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"}",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 1,
+          "color": { "mode": "fixed", "fixedColor": "text" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Requests",
+      "description": "HTTP requests per second. Scrapes of the metrics endpoint are not counted.",
+      "gridPos": { "x": 18, "y": 1, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "sum by (instance) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "color": { "mode": "fixed", "fixedColor": "blue" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "4xx ratio",
+      "description": "Share of the requests in the selected time range that were answered with a 4xx status.",
+      "gridPos": { "x": 0, "y": 4, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "expr": "(sum by (instance) (increase(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\", code=~\"4..\"}[$__range])) or 0 * sum by (instance) (increase(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__range]))) / (sum by (instance) (increase(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__range])) > 0)",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "noValue": "no requests",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.05 },
+              { "color": "red", "value": 0.25 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "5xx ratio",
+      "description": "Share of the requests in the selected time range that were answered with a 5xx status.",
+      "gridPos": { "x": 6, "y": 4, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "expr": "(sum by (instance) (increase(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\", code=~\"5..\"}[$__range])) or 0 * sum by (instance) (increase(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__range]))) / (sum by (instance) (increase(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__range])) > 0)",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "noValue": "no requests",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.001 },
+              { "color": "red", "value": 0.01 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Circuit breaker",
+      "description": "Closed is the normal state. Open means that the REST API has stopped sending calls to QuasarDB.",
+      "gridPos": { "x": 12, "y": 4, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "instant": true,
+          "range": false,
+          "expr": "max by (instance) (qdb_rest_breaker_state{cluster=\"$cluster\", instance=~\"$rest_host\", state=\"half_open\"}) + 2 * max by (instance) (qdb_rest_breaker_state{cluster=\"$cluster\", instance=~\"$rest_host\", state=\"open\"})",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 1 },
+              { "color": "red", "value": 2 }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "Closed", "color": "green", "index": 0 },
+                "1": { "text": "Half open", "color": "yellow", "index": 1 },
+                "2": { "text": "Open", "color": "red", "index": 2 }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "Session budget used",
+      "description": "Sessions in use as a share of the maximum.",
+      "gridPos": { "x": 18, "y": 4, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "sum by (instance) (qdb_rest_budget_sessions{cluster=\"$cluster\", instance=~\"$rest_host\", state=\"in_use\"}) / (sum by (instance) (qdb_rest_budget_sessions{cluster=\"$cluster\", instance=~\"$rest_host\", state=\"max\"}) > 0)",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "min": 0,
+          "max": 1,
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.75 },
+              { "color": "red", "value": 0.9 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "HTTP requests",
+      "collapsed": false,
+      "gridPos": { "x": 0, "y": 7, "w": 24, "h": 1 },
+      "panels": []
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Request rate by route",
+      "gridPos": { "x": 0, "y": 8, "w": 8, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "sum by (instance, method, route) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} {{method}} {{route}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Request rate by status code",
+      "gridPos": { "x": 8, "y": 8, "w": 8, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "sum by (instance, code) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} {{code}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Error ratio",
+      "description": "Share of the requests answered with a 4xx status and with a 5xx status. A gap means that there were no requests.",
+      "gridPos": { "x": 16, "y": 8, "w": 8, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "(sum by (instance) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\", code=~\"4..\"}[$__rate_interval])) or 0 * sum by (instance) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) / (sum by (instance) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval])) > 0)",
+          "legendFormat": "{{instance}} 4xx"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "(sum by (instance) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\", code=~\"5..\"}[$__rate_interval])) or 0 * sum by (instance) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) / (sum by (instance) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval])) > 0)",
+          "legendFormat": "{{instance}} 5xx"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byFrameRefID", "options": "A" },
+            "properties": [
+              {
+                "id": "color",
+                "value": { "mode": "shades", "fixedColor": "yellow" }
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byFrameRefID", "options": "B" },
+            "properties": [
+              {
+                "id": "color",
+                "value": { "mode": "shades", "fixedColor": "red" }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Request latency",
+      "description": "The first histogram bucket ends at 32 ms, so percentiles below 32 ms are only estimates. The average is exact.",
+      "gridPos": { "x": 0, "y": 15, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "histogram_quantile(0.50, sum by (instance, le) (rate(qdb_rest_http_request_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "{{instance}} p50"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "histogram_quantile(0.95, sum by (instance, le) (rate(qdb_rest_http_request_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "{{instance}} p95"
+        },
+        {
+          "refId": "C",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "histogram_quantile(0.99, sum by (instance, le) (rate(qdb_rest_http_request_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "{{instance}} p99"
+        },
+        {
+          "refId": "D",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "sum by (instance) (rate(qdb_rest_http_request_duration_seconds_sum{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval])) / (sum by (instance) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval])) > 0)",
+          "legendFormat": "{{instance}} average"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Request latency by route",
+      "description": "p50, p95 and p99 of each route. The first histogram bucket ends at 32 ms, so percentiles below 32 ms are only estimates.",
+      "gridPos": { "x": 12, "y": 15, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "histogram_quantile(0.50, sum by (instance, route, le) (rate(qdb_rest_http_request_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "{{instance}} {{route}} p50"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "histogram_quantile(0.95, sum by (instance, route, le) (rate(qdb_rest_http_request_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "{{instance}} {{route}} p95"
+        },
+        {
+          "refId": "C",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "histogram_quantile(0.99, sum by (instance, route, le) (rate(qdb_rest_http_request_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "{{instance}} {{route}} p99"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 16,
+      "type": "row",
+      "title": "Queries and QuasarDB calls",
+      "collapsed": false,
+      "gridPos": { "x": 0, "y": 22, "w": 24, "h": 1 },
+      "panels": []
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Query rate by engine",
+      "gridPos": { "x": 0, "y": 23, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "sum by (instance, engine) (rate(qdb_rest_query_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} {{engine}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Query duration by engine",
+      "description": "The first histogram bucket ends at 32 ms, so percentiles below 32 ms are only estimates. The average is exact.",
+      "gridPos": { "x": 8, "y": 23, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "histogram_quantile(0.50, sum by (instance, engine, le) (rate(qdb_rest_query_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "{{instance}} {{engine}} p50"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "histogram_quantile(0.95, sum by (instance, engine, le) (rate(qdb_rest_query_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "{{instance}} {{engine}} p95"
+        },
+        {
+          "refId": "C",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "histogram_quantile(0.99, sum by (instance, engine, le) (rate(qdb_rest_query_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "{{instance}} {{engine}} p99"
+        },
+        {
+          "refId": "D",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "sum by (instance, engine) (rate(qdb_rest_query_duration_seconds_sum{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval])) / (sum by (instance, engine) (rate(qdb_rest_query_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval])) > 0)",
+          "legendFormat": "{{instance}} {{engine}} average"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Time to first byte",
+      "description": "The first histogram bucket ends at 32 ms, so percentiles below 32 ms are only estimates. The average is exact.",
+      "gridPos": { "x": 16, "y": 23, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "histogram_quantile(0.50, sum by (instance, format, le) (rate(qdb_rest_first_byte_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "{{instance}} {{format}} p50"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "histogram_quantile(0.95, sum by (instance, format, le) (rate(qdb_rest_first_byte_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "{{instance}} {{format}} p95"
+        },
+        {
+          "refId": "C",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "sum by (instance, format) (rate(qdb_rest_first_byte_seconds_sum{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval])) / (sum by (instance, format) (rate(qdb_rest_first_byte_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval])) > 0)",
+          "legendFormat": "{{instance}} {{format}} average"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "QuasarDB calls by outcome",
+      "description": "Calls from the REST API to QuasarDB, by operation and outcome.",
+      "gridPos": { "x": 0, "y": 31, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "sum by (instance, operation, outcome) (rate(qdb_rest_qdb_call_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} {{operation}} {{outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "QuasarDB call duration",
+      "description": "The first histogram bucket ends at 32 ms, so percentiles below 32 ms are only estimates. The average is exact.",
+      "gridPos": { "x": 8, "y": 31, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "histogram_quantile(0.50, sum by (instance, operation, le) (rate(qdb_rest_qdb_call_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "{{instance}} {{operation}} p50"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "histogram_quantile(0.95, sum by (instance, operation, le) (rate(qdb_rest_qdb_call_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "{{instance}} {{operation}} p95"
+        },
+        {
+          "refId": "C",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "histogram_quantile(0.99, sum by (instance, operation, le) (rate(qdb_rest_qdb_call_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "{{instance}} {{operation}} p99"
+        },
+        {
+          "refId": "D",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "sum by (instance, operation) (rate(qdb_rest_qdb_call_duration_seconds_sum{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval])) / (sum by (instance, operation) (rate(qdb_rest_qdb_call_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval])) > 0)",
+          "legendFormat": "{{instance}} {{operation}} average"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Retries",
+      "description": "Retries per second. Zero is the normal value.",
+      "gridPos": { "x": 16, "y": 31, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "sum by (instance) (rate(qdb_rest_retries_total{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "axisSoftMax": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Response bytes",
+      "gridPos": { "x": 0, "y": 39, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "sum by (instance, format) (rate(qdb_rest_response_bytes_total{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} {{format}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Rows",
+      "description": "Rows per second by direction. Out is from QuasarDB to the client.",
+      "gridPos": { "x": 12, "y": 39, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "sum by (instance, direction) (rate(qdb_rest_rows_total{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} {{direction}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "rowsps",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 25,
+      "type": "row",
+      "title": "Sessions",
+      "collapsed": false,
+      "gridPos": { "x": 0, "y": 47, "w": 24, "h": 1 },
+      "panels": []
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "Pool sessions by state",
+      "description": "Sessions to QuasarDB in the pools of all users.",
+      "gridPos": { "x": 0, "y": 48, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "sum by (instance, state) (qdb_rest_pool_sessions{cluster=\"$cluster\", instance=~\"$rest_host\"})",
+          "legendFormat": "{{instance}} {{state}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 30,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "stacking": { "mode": "normal", "group": "A" }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 27,
+      "type": "timeseries",
+      "title": "Session budget",
+      "description": "Sessions in use against the maximum that the REST API allows itself.",
+      "gridPos": { "x": 8, "y": 48, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "sum by (instance, state) (qdb_rest_budget_sessions{cluster=\"$cluster\", instance=~\"$rest_host\", state!=\"max\"})",
+          "legendFormat": "{{instance}} {{state}}"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "sum by (instance) (qdb_rest_budget_sessions{cluster=\"$cluster\", instance=~\"$rest_host\", state=\"max\"})",
+          "legendFormat": "{{instance}} max"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byFrameRefID", "options": "B" },
+            "properties": [
+              {
+                "id": "color",
+                "value": { "mode": "fixed", "fixedColor": "red" }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": { "fill": "dash", "dash": [10, 10] }
+              },
+              { "id": "custom.fillOpacity", "value": 0 }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 28,
+      "type": "state-timeline",
+      "title": "Circuit breaker state",
+      "gridPos": { "x": 16, "y": 48, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "max by (instance) (qdb_rest_breaker_state{cluster=\"$cluster\", instance=~\"$rest_host\", state=\"half_open\"}) + 2 * max by (instance) (qdb_rest_breaker_state{cluster=\"$cluster\", instance=~\"$rest_host\", state=\"open\"})",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "Closed", "color": "green", "index": 0 },
+                "1": { "text": "Half open", "color": "yellow", "index": 1 },
+                "2": { "text": "Open", "color": "red", "index": 2 }
+              }
+            }
+          ],
+          "custom": { "fillOpacity": 70, "lineWidth": 0 }
+        },
+        "overrides": []
+      },
+      "options": {
+        "mergeValues": true,
+        "showValue": "auto",
+        "alignValue": "left",
+        "rowHeight": 0.9,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "single", "sort": "none" }
+      }
+    },
+    {
+      "id": 29,
+      "type": "row",
+      "title": "Process",
+      "collapsed": false,
+      "gridPos": { "x": 0, "y": 56, "w": 24, "h": 1 },
+      "panels": []
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "Memory",
+      "description": "Resident memory of the process and the part of the Go heap that is in use.",
+      "gridPos": { "x": 0, "y": 57, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "process_resident_memory_bytes{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"}",
+          "legendFormat": "{{instance}} resident"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "go_memstats_heap_inuse_bytes{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"}",
+          "legendFormat": "{{instance}} Go heap"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "CPU",
+      "description": "100% is one core.",
+      "gridPos": { "x": 8, "y": 57, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "rate(process_cpu_seconds_total{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval])",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 32,
+      "type": "timeseries",
+      "title": "Goroutines",
+      "gridPos": { "x": 16, "y": 57, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "go_goroutines{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"}",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 33,
+      "type": "timeseries",
+      "title": "Open file descriptors",
+      "gridPos": { "x": 0, "y": 65, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "process_open_fds{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"}",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 34,
+      "type": "timeseries",
+      "title": "GC pause time",
+      "description": "Share of the time that the process was paused by the Go garbage collector.",
+      "gridPos": { "x": 8, "y": 65, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "rate(go_gc_duration_seconds_sum{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval])",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 35,
+      "type": "timeseries",
+      "title": "GC cycles",
+      "description": "Runs of the Go garbage collector per second.",
+      "gridPos": { "x": 16, "y": 65, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "range": true,
+          "expr": "rate(go_gc_duration_seconds_count{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval])",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 36,
+      "type": "row",
+      "title": "Log",
+      "collapsed": false,
+      "gridPos": { "x": 0, "y": 73, "w": 24, "h": 1 },
+      "panels": []
+    },
+    {
+      "id": 37,
+      "type": "logs",
+      "title": "REST API log",
+      "description": "Newest first, at most 500 lines.",
+      "gridPos": { "x": 0, "y": 74, "w": 14, "h": 12 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 500,
+          "expr": "{cluster=\"$cluster\", source=\"qdb_rest\", host=~\"$rest_host\"}"
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 38,
+      "type": "logs",
+      "title": "Warnings, errors and failed queries",
+      "description": "Lines of level warning, error or critical, and lines of failed queries, which the REST API writes at level info. Newest first, at most 500 lines.",
+      "gridPos": { "x": 14, "y": 74, "w": 10, "h": 12 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 500,
+          "expr": "{cluster=\"$cluster\", source=\"qdb_rest\", host=~\"$rest_host\"} | json outcome=\"outcome\" | level=~\"warning|error|critical\" or outcome=\"error\""
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    }
+  ]
+}
