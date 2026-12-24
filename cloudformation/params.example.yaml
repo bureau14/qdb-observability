@@ -1,0 +1,60 @@
+# Copy to params.local.yaml, which git ignores, and fill in your own values.
+# The aws command line reads a parameter list as JSON only, so convert it. Run
+# these in this directory; yq is the one from github.com/mikefarah/yq.
+#   yq -o=json params.local.yaml > params.local.json
+#   aws cloudformation deploy --stack-name qdb-monitoring \
+#     --template-file monitoring-server.yaml \
+#     --parameter-overrides file://params.local.json \
+#     --capabilities CAPABILITY_IAM --tags Environment=example
+
+- ParameterKey: ServerAmiId
+  ParameterValue: ami-xxxxxxxxxxxxxxxxx
+
+- ParameterKey: ServerInstanceType
+  ParameterValue: t4g.medium
+
+- ParameterKey: ServerInstanceEnabled
+  ParameterValue: "true"
+
+- ParameterKey: ServerVpcId
+  ParameterValue: vpc-xxxxxxxxxxxxxxxxx
+
+- ParameterKey: ServerSubnetId
+  ParameterValue: subnet-xxxxxxxxxxxxxxxxx
+
+- ParameterKey: ServerAvailabilityZone
+  ParameterValue: us-east-1a
+
+- ParameterKey: ServerPrivateIp
+  ParameterValue: ""
+
+- ParameterKey: ServerRootVolumeSizeGb
+  ParameterValue: "16"
+
+- ParameterKey: ServerDataVolumeSizeGb
+  ParameterValue: "50"
+
+- ParameterKey: ServerMetricsRetentionDays
+  ParameterValue: "30"
+
+- ParameterKey: ServerLogsRetentionDays
+  ParameterValue: "30"
+
+- ParameterKey: ServerUiIngressCidr
+  ParameterValue: 10.0.0.0/16
+
+- ParameterKey: ServerUiIngressPrefixListId
+  ParameterValue: ""
+
+- ParameterKey: ServerUiIngressSecurityGroupId
+  ParameterValue: ""
+
+- ParameterKey: ServerIngestIngressCidr
+  ParameterValue: ""
+
+- ParameterKey: ServerIngestIngressPrefixListId
+  ParameterValue: ""
+
+# For example arn:aws:sns:us-east-1:111122223333:example
+- ParameterKey: ServerAlertSnsTopicArn
+  ParameterValue: ""

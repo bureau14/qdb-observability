@@ -1,0 +1,49 @@
+output "instance_id" {
+  description = "ID of the monitoring server instance, absent when the instance is not enabled."
+  value       = module.monitoring_server.instance_id
+}
+
+output "private_ip" {
+  description = "Private IP address of the server, which survives an instance replacement."
+  value       = module.monitoring_server.private_ip
+}
+
+output "grafana_url" {
+  description = "URL of the Grafana UI."
+  value       = module.monitoring_server.grafana_url
+}
+
+output "remote_write_url" {
+  description = "URL to which the nodes push metrics with Prometheus remote write."
+  value       = module.monitoring_server.remote_write_url
+}
+
+output "loki_push_url" {
+  description = "URL to which the nodes push logs with the Loki push API."
+  value       = module.monitoring_server.loki_push_url
+}
+
+output "security_group_id" {
+  description = "ID of the security group of the server."
+  value       = module.monitoring_server.security_group_id
+}
+
+output "ingest_client_security_group_id" {
+  description = "ID of the security group to attach to every node that pushes metrics and logs."
+  value       = module.monitoring_server.ingest_client_security_group_id
+}
+
+output "admin_secret_arn" {
+  description = "ARN of the Secrets Manager secret that holds the Grafana admin password after the first boot."
+  value       = module.monitoring_server.admin_secret_arn
+}
+
+output "data_volume_id" {
+  description = "ID of the volume that stores the metrics and logs."
+  value       = module.monitoring_server.data_volume_id
+}
+
+output "iam_role_name" {
+  description = "Name of the IAM role of the server."
+  value       = module.monitoring_server.iam_role_name
+}
