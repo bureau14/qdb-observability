@@ -325,4 +325,6 @@ A node reports only itself: live, with `qdbd` stopped on one of two nodes,
 that node reported `qdb_up 0` and the other kept every sample.
 
 The two ingestion ports have no authentication and also serve the query
-APIs of Prometheus and Loki. Whoever may push can also read.
+APIs of Prometheus and Loki and their operational endpoints. Whoever may
+push can also read every metric and log line, and can make Loki flush or
+restart.
