@@ -4,8 +4,15 @@
 *.auto.pkrvars.hcl
 *.pkrvars.hcl
 !*.pkrvars.hcl.example
+*.tfvars.json
+*.pkrvars.json
+*.auto.pkrvars.json
 params.local.*
 *.local.*
+
+# The settings of a node and the keys of QuasarDB users.
+node.env
+*.key
 
 # Tool state
 .terraform/
