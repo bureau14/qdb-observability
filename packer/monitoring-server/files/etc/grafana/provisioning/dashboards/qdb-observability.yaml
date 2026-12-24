@@ -6,7 +6,9 @@ providers:
   - name: qdb-observability
     folder: QuasarDB
     type: file
-    disableDeletion: true
+    # A dashboard whose file is gone from the image is deleted. Grafana's
+    # database is on the data volume and would keep it otherwise.
+    disableDeletion: false
     allowUiUpdates: false
     updateIntervalSeconds: 60
     options:
