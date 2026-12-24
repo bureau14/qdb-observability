@@ -1,0 +1,10 @@
+# Copy to local.auto.pkrvars.hcl, which git ignores, and fill in your own
+# values. Packer loads *.auto.pkrvars.hcl by itself.
+
+region    = "us-east-1"
+vpc_id    = "vpc-xxxxxxxxxxxxxxxxx"
+subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
+
+# Where Packer connects from: the range of your VPN, or of the VPC when
+# Packer runs inside it.
+ssh_source_cidrs = ["10.0.0.0/16"]

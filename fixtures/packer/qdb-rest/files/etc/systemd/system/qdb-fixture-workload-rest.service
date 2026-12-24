@@ -1,0 +1,12 @@
+[Unit]
+Description=Fixture workload through the REST API
+Requires=qdb-fixture.service
+After=qdb-fixture.service qdb_rest.service
+
+[Service]
+ExecStart=/usr/local/lib/qdb-fixture/workload-rest
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

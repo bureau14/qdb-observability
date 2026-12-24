@@ -28,6 +28,18 @@ This is a prototype. It runs on Debian 13 and has been tested with QuasarDB
 Every node pushes. The server knows no node, opens no connection to a node
 and holds no QuasarDB credential.
 
+## What is in this repository
+
+| Path                                    | What it is                                                              |
+| --------------------------------------- | ----------------------------------------------------------------------- |
+| `packer/monitoring-server/`             | The image of the monitoring server                                      |
+| `node/`                                 | The node component: what a QuasarDB image installs to become observable |
+| `terraform/modules/monitoring-server/`  | Deployment of the server as a Terraform / OpenTofu module               |
+| `terraform/examples/monitoring-server/` | A small root that calls the module                                      |
+| `cloudformation/`                       | The same deployment as a CloudFormation template                        |
+| `verify/`                               | Checks to run against a deployed server                                 |
+| `fixtures/`                             | Test fixtures: example QuasarDB images and their deployment             |
+
 ## Requirements
 
 - Packer, OpenTofu or Terraform 1.6 or newer with the AWS provider 6.10 or
@@ -845,6 +857,53 @@ example `--set cluster=NAME --set host=NAME` for another host on Node.
 Both wait 30 seconds for Grafana to answer, or as long as `--wait SECONDS`
 says. On a new server Grafana answers before every rule was evaluated and
 before the first metrics and logs are in: give it a few minutes more.
+
+## Test fixtures
+
+`fixtures/` holds what was used to test the above. These are examples, not
+supported images: they are built plainly, without hardening, and they are
+not how to run QuasarDB in production.
+
+- `fixtures/packer/qdbd` and `fixtures/packer/qdb-rest`: a QuasarDB node
+  image and a REST API image. Both install the node component exactly as
+  shown above.
+- `fixtures/opentofu/cluster`: a secured two-node cluster and one REST
+  instance with a small workload, which push to a monitoring server.
+- `fixtures/opentofu/alert-topic`: an SNS topic with an SQS queue
+  subscribed, to read the alerts that arrive.
+
+QuasarDB runs here without a license file, as the community edition, which
+allows two nodes. In every directory, copy the `.example` variable file
+first, as above.
+
+```
+(cd fixtures/packer/qdbd     && packer init . && packer build .)
+(cd fixtures/packer/qdb-rest && packer init . && packer build .)
+(cd fixtures/opentofu/alert-topic && tofu init && tofu apply)
+```
+
+Deploy the monitoring server with the `topic_arn` output as its alert
+topic. Then give the cluster the two image ids (`qdbd_ami_id` and
+`rest_ami_id`) and, from the server's outputs, its address
+(`monitoring_server_address`) and the ingest clients security group
+(`ingest_client_security_group_id`):
+
+```
+(cd fixtures/opentofu/cluster && tofu init && tofu apply)
+```
+
+Node 1 creates the cluster keys and three users at its first boot and puts
+them into two Secrets Manager secrets: one for the cluster, and one with
+only the monitoring user's key, which is the one the node component reads.
+
+To see an alert arrive, stop `qdbd` on a node and read the queue:
+
+```
+aws ssm send-command --document-name AWS-RunShellScript \
+  --instance-ids <node instance id> --parameters 'commands=["systemctl stop qdbd"]'
+aws sqs receive-message --wait-time-seconds 20 \
+  --queue-url "$(cd fixtures/opentofu/alert-topic && tofu output -raw queue_url)"
+```
 
 ## Decisions
 

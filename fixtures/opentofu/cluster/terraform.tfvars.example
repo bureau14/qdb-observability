@@ -1,0 +1,20 @@
+# Copy to terraform.tfvars, which git ignores, and fill in your own values.
+
+region    = "us-east-1"
+name      = "qdb-fixture"
+vpc_id    = "vpc-xxxxxxxxxxxxxxxxx"
+subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
+
+# Images built from fixtures/packer/qdbd and fixtures/packer/qdb-rest.
+qdbd_ami_id = "ami-xxxxxxxxxxxxxxxxx"
+rest_ami_id = "ami-xxxxxxxxxxxxxxxxx"
+
+# Outputs of the monitoring server deployment: private_ip and
+# ingest_client_security_group_id (PrivateIp and IngestClientSecurityGroupId
+# of the CloudFormation stack).
+monitoring_server_address       = "10.0.0.10"
+ingest_client_security_group_id = "sg-xxxxxxxxxxxxxxxxx"
+
+tags = {
+  Environment = "example"
+}
