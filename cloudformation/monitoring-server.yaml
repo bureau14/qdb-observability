@@ -473,8 +473,6 @@ Resources:
 
   ## IAM
 
-  # The managed policy enables Session Manager, which is the way in: the
-  # instance has no key pair and no open SSH port.
   ServerRole:
     Type: AWS::IAM::Role
     Properties:
@@ -487,18 +485,46 @@ Resources:
             Action: sts:AssumeRole
             Principal:
               Service: ec2.amazonaws.com
-      ManagedPolicyArns:
-        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedEC2InstanceDefaultPolicy"
       Policies:
         - PolicyName: server
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              - Sid: ReadWriteGrafanaAdminSecret
+              # Session Manager is the way in: the instance has no key pair and
+              # no open SSH port. These actions are what the agent needs for a
+              # session and for Run Command. The AWS managed policies add more,
+              # such as reads of every Systems Manager document in the account.
+              - Sid: UseSessionManagerAndRunCommand
                 Effect: Allow
                 Action:
-                  - secretsmanager:GetSecretValue
-                  - secretsmanager:PutSecretValue
+                  - ssm:UpdateInstanceInformation
+                  - ssmmessages:CreateControlChannel
+                  - ssmmessages:CreateDataChannel
+                  - ssmmessages:OpenControlChannel
+                  - ssmmessages:OpenDataChannel
+                  - ec2messages:AcknowledgeMessage
+                  - ec2messages:DeleteMessage
+                  - ec2messages:FailMessage
+                  - ec2messages:GetEndpoint
+                  - ec2messages:GetMessages
+                  - ec2messages:SendReply
+                Resource: "*"
+              # Keeps an earlier password out of reach. A call that names no
+              # stage gets the current version, which is how the server reads
+              # the secret, so the condition must also hold when the stage is
+              # absent.
+              - Sid: ReadCurrentGrafanaAdminSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref ServerAdminSecret
+                Condition:
+                  StringEqualsIfExists:
+                    secretsmanager:VersionStage: AWSCURRENT
+              # Only the first boot writes the secret. The README shows how to
+              # take this permission away afterwards.
+              - Sid: WriteGrafanaAdminSecret
+                Effect: Allow
+                Action: secretsmanager:PutSecretValue
                 Resource: !Ref ServerAdminSecret
               - !If
                 - HasAlertSnsTopic

@@ -2,8 +2,6 @@
 # access rules. cloudformation/monitoring-server.yaml creates the same
 # resources; a change here belongs there too.
 
-data "aws_partition" "current" {}
-
 data "aws_subnet" "server" {
   id = var.subnet_id
 }
@@ -200,12 +198,48 @@ data "aws_iam_policy_document" "assume_role" {
 }
 
 data "aws_iam_policy_document" "server" {
+  # Session Manager is the way in: the instance has no key pair and no open SSH
+  # port. These actions are what the agent needs for a session and for Run
+  # Command. The AWS managed policies add more, such as reads of every Systems
+  # Manager document in the account.
   statement {
-    sid = "ReadWriteGrafanaAdminSecret"
+    sid = "UseSessionManagerAndRunCommand"
     actions = [
-      "secretsmanager:GetSecretValue",
-      "secretsmanager:PutSecretValue",
+      "ssm:UpdateInstanceInformation",
+      "ssmmessages:CreateControlChannel",
+      "ssmmessages:CreateDataChannel",
+      "ssmmessages:OpenControlChannel",
+      "ssmmessages:OpenDataChannel",
+      "ec2messages:AcknowledgeMessage",
+      "ec2messages:DeleteMessage",
+      "ec2messages:FailMessage",
+      "ec2messages:GetEndpoint",
+      "ec2messages:GetMessages",
+      "ec2messages:SendReply",
     ]
+    resources = ["*"]
+  }
+
+  # Keeps an earlier password out of reach. A call that names no stage gets the
+  # current version, which is how the server reads the secret, so the condition
+  # must also hold when the stage is absent.
+  statement {
+    sid       = "ReadCurrentGrafanaAdminSecret"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [aws_secretsmanager_secret.grafana_admin.arn]
+
+    condition {
+      test     = "StringEqualsIfExists"
+      variable = "secretsmanager:VersionStage"
+      values   = ["AWSCURRENT"]
+    }
+  }
+
+  # Only the first boot writes the secret. The README shows how to take this
+  # permission away afterwards.
+  statement {
+    sid       = "WriteGrafanaAdminSecret"
+    actions   = ["secretsmanager:PutSecretValue"]
     resources = [aws_secretsmanager_secret.grafana_admin.arn]
   }
 
@@ -232,13 +266,6 @@ resource "aws_iam_role_policy" "server" {
   name   = "server"
   role   = aws_iam_role.server.id
   policy = data.aws_iam_policy_document.server.json
-}
-
-# Session Manager is the way in: the instance has no key pair and no open SSH
-# port.
-resource "aws_iam_role_policy_attachment" "ssm" {
-  role       = aws_iam_role.server.name
-  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonSSMManagedEC2InstanceDefaultPolicy"
 }
 
 resource "aws_iam_instance_profile" "server" {
@@ -335,7 +362,6 @@ resource "aws_instance" "server" {
   # must be in place before the instance starts.
   depends_on = [
     aws_iam_role_policy.server,
-    aws_iam_role_policy_attachment.ssm,
     aws_vpc_security_group_egress_rule.all,
   ]
 }
