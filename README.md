@@ -346,9 +346,10 @@ stop, and the recovery two minutes after the start.
   ends in `.fifo`: Grafana uses the same deduplication id for all messages of
   a group, so SNS would silently drop a recovery that follows its alert
   within five minutes.
-- Alerts of the same rule and cluster share a message. The first one waits 30
-  seconds for others, and changes to the group follow at most every two
-  minutes. An alert that comes and goes within those times may send no
+- Alerts of the same host share a message, so a host that fails sends one
+  message that lists every rule it trips. Alerts that name no host share the
+  message of their cluster. The first one waits 30 seconds for others, and
+  changes to the group follow at most every two minutes. An alert that comes and goes within those times may send no
   message. An alert that keeps firing is repeated every four hours.
 - Delivery is at least once. When the server stops abruptly, Grafana can lose
   the record of what it sent and send it again, so a consumer must accept a
