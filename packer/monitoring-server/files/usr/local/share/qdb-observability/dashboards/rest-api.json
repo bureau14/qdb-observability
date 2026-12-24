@@ -34,15 +34,16 @@
         "label": "Cluster",
         "type": "query",
         "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "description": "Clusters with a REST API that reported in the selected time range or in the last 24 hours.",
         "query": {
           "refId": "cluster",
-          "qryType": 1,
-          "query": "label_values(up{job=\"qdb_rest\"}, cluster)"
+          "qryType": 3,
+          "query": "query_result(group by (cluster) (present_over_time(up{job=\"qdb_rest\"}[$__range]) or present_over_time(up{job=\"qdb_rest\"}[1d])))"
         },
-        "definition": "label_values(up{job=\"qdb_rest\"}, cluster)",
+        "definition": "query_result(group by (cluster) (present_over_time(up{job=\"qdb_rest\"}[$__range]) or present_over_time(up{job=\"qdb_rest\"}[1d])))",
         "refresh": 2,
         "sort": 1,
-        "regex": "",
+        "regex": "/cluster=\"([^\"]+)\"/",
         "hide": 0,
         "multi": false,
         "includeAll": false,
@@ -52,22 +53,43 @@
       {
         "name": "rest_host",
         "label": "Host",
-        "description": "Not named host, because the dashboard links pass on every variable by name and a database node is not a REST host.",
+        "description": "One host at first; select more to compare them. Not named host, because the dashboard links pass on every variable by name and a database node is not a REST host.",
         "type": "query",
         "datasource": { "type": "prometheus", "uid": "prometheus" },
         "query": {
           "refId": "rest_host",
-          "qryType": 1,
-          "query": "label_values(up{job=\"qdb_rest\", cluster=\"$cluster\"}, instance)"
+          "qryType": 3,
+          "query": "query_result(group by (instance) (present_over_time(up{job=\"qdb_rest\", cluster=\"$cluster\"}[$__range]) or present_over_time(up{job=\"qdb_rest\", cluster=\"$cluster\"}[1d])))"
         },
-        "definition": "label_values(up{job=\"qdb_rest\", cluster=\"$cluster\"}, instance)",
+        "definition": "query_result(group by (instance) (present_over_time(up{job=\"qdb_rest\", cluster=\"$cluster\"}[$__range]) or present_over_time(up{job=\"qdb_rest\", cluster=\"$cluster\"}[1d])))",
+        "refresh": 2,
+        "sort": 1,
+        "regex": "/instance=\"([^\"]+)\"/",
+        "hide": 0,
+        "multi": true,
+        "includeAll": false,
+        "options": [],
+        "current": {}
+      },
+      {
+        "name": "route",
+        "label": "Route",
+        "description": "Applies to the two panels by route.",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": {
+          "refId": "route",
+          "qryType": 1,
+          "query": "label_values(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}, route)"
+        },
+        "definition": "label_values(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}, route)",
         "refresh": 2,
         "sort": 1,
         "regex": "",
         "hide": 0,
         "multi": true,
         "includeAll": true,
-        "allValue": ".+",
+        "allValue": ".*",
         "options": [],
         "current": { "text": ["All"], "value": ["$__all"] }
       }
@@ -86,7 +108,7 @@
       "id": 2,
       "type": "stat",
       "title": "REST API",
-      "description": "Whether the last scrape of the REST API succeeded. When the whole host is gone it shows no data.",
+      "description": "Up means the same as in the alert QuasarDB REST API down. Also down when the host stopped reporting less than 24 hours ago.",
       "gridPos": { "x": 0, "y": 1, "w": 6, "h": 3 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
@@ -95,7 +117,7 @@
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "instant": true,
           "range": false,
-          "expr": "up{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"}",
+          "expr": "max by (cluster, instance) (last_over_time(up{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"}[1m])) or 0 * group by (cluster, instance) (present_over_time(up{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"}[1d]))",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -209,14 +231,15 @@
       "id": 5,
       "type": "stat",
       "title": "Requests",
-      "description": "HTTP requests per second. Scrapes of the metrics endpoint are not counted.",
+      "description": "HTTP requests per second now. Scrapes of the metrics endpoint are not counted. No data means that the REST API does not report or had no request since its start.",
       "gridPos": { "x": 18, "y": 1, "w": 6, "h": 3 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "range": true,
+          "instant": true,
+          "range": false,
           "expr": "sum by (instance) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))",
           "legendFormat": "{{instance}}"
         }
@@ -235,7 +258,7 @@
           "values": false
         },
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "textMode": "auto",
         "justifyMode": "auto",
         "orientation": "auto"
@@ -254,7 +277,7 @@
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "instant": true,
           "range": false,
-          "expr": "(sum by (instance) (increase(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\", code=~\"4..\"}[$__range])) or 0 * sum by (instance) (increase(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__range]))) / (sum by (instance) (increase(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__range])) > 0)",
+          "expr": "increase((sum by (instance) (qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\", code=~\"4..\"}) or 0 * max by (instance) (up{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"} == 1))[$__range:$__interval]) / (increase((sum by (instance) (qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}) or 0 * max by (instance) (up{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"} == 1))[$__range:$__interval]) > 0)",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -301,7 +324,7 @@
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "instant": true,
           "range": false,
-          "expr": "(sum by (instance) (increase(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\", code=~\"5..\"}[$__range])) or 0 * sum by (instance) (increase(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__range]))) / (sum by (instance) (increase(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__range])) > 0)",
+          "expr": "increase((sum by (instance) (qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\", code=~\"5..\"}) or 0 * max by (instance) (up{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"} == 1))[$__range:$__interval]) / (increase((sum by (instance) (qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}) or 0 * max by (instance) (up{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"} == 1))[$__range:$__interval]) > 0)",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -315,8 +338,8 @@
             "mode": "absolute",
             "steps": [
               { "color": "green", "value": null },
-              { "color": "yellow", "value": 0.001 },
-              { "color": "red", "value": 0.01 }
+              { "color": "yellow", "value": 0.01 },
+              { "color": "red", "value": 0.05 }
             ]
           }
         },
@@ -393,15 +416,16 @@
       "id": 9,
       "type": "stat",
       "title": "Session budget used",
-      "description": "Sessions in use as a share of the maximum.",
+      "description": "Sessions in use now as a share of the maximum.",
       "gridPos": { "x": 18, "y": 4, "w": 6, "h": 3 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "range": true,
-          "expr": "sum by (instance) (qdb_rest_budget_sessions{cluster=\"$cluster\", instance=~\"$rest_host\", state=\"in_use\"}) / (sum by (instance) (qdb_rest_budget_sessions{cluster=\"$cluster\", instance=~\"$rest_host\", state=\"max\"}) > 0)",
+          "instant": true,
+          "range": false,
+          "expr": "sum by (instance) (last_over_time(qdb_rest_budget_sessions{cluster=\"$cluster\", instance=~\"$rest_host\", state=\"in_use\"}[1m])) / (sum by (instance) (last_over_time(qdb_rest_budget_sessions{cluster=\"$cluster\", instance=~\"$rest_host\", state=\"max\"}[1m])) > 0)",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -430,7 +454,7 @@
           "values": false
         },
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "textMode": "auto",
         "justifyMode": "auto",
         "orientation": "auto"
@@ -455,7 +479,7 @@
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "range": true,
-          "expr": "sum by (instance, method, route) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))",
+          "expr": "sum by (instance, method, route) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\", route=~\"$route\"}[$__rate_interval]))",
           "legendFormat": "{{instance}} {{method}} {{route}}"
         }
       ],
@@ -534,14 +558,14 @@
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "range": true,
-          "expr": "(sum by (instance) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\", code=~\"4..\"}[$__rate_interval])) or 0 * sum by (instance) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) / (sum by (instance) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval])) > 0)",
+          "expr": "rate((sum by (instance) (qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\", code=~\"4..\"}) or 0 * max by (instance) (up{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"} == 1))[$__rate_interval:15s]) / (rate((sum by (instance) (qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}) or 0 * max by (instance) (up{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"} == 1))[$__rate_interval:15s]) > 0)",
           "legendFormat": "{{instance}} 4xx"
         },
         {
           "refId": "B",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "range": true,
-          "expr": "(sum by (instance) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\", code=~\"5..\"}[$__rate_interval])) or 0 * sum by (instance) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) / (sum by (instance) (rate(qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval])) > 0)",
+          "expr": "rate((sum by (instance) (qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\", code=~\"5..\"}) or 0 * max by (instance) (up{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"} == 1))[$__rate_interval:15s]) / (rate((sum by (instance) (qdb_rest_http_request_duration_seconds_count{cluster=\"$cluster\", instance=~\"$rest_host\"}) or 0 * max by (instance) (up{job=\"qdb_rest\", cluster=\"$cluster\", instance=~\"$rest_host\"} == 1))[$__rate_interval:15s]) > 0)",
           "legendFormat": "{{instance}} 5xx"
         }
       ],
@@ -661,21 +685,21 @@
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "range": true,
-          "expr": "histogram_quantile(0.50, sum by (instance, route, le) (rate(qdb_rest_http_request_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "expr": "histogram_quantile(0.50, sum by (instance, route, le) (rate(qdb_rest_http_request_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\", route=~\"$route\"}[$__rate_interval]))) >= 0",
           "legendFormat": "{{instance}} {{route}} p50"
         },
         {
           "refId": "B",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "range": true,
-          "expr": "histogram_quantile(0.95, sum by (instance, route, le) (rate(qdb_rest_http_request_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "expr": "histogram_quantile(0.95, sum by (instance, route, le) (rate(qdb_rest_http_request_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\", route=~\"$route\"}[$__rate_interval]))) >= 0",
           "legendFormat": "{{instance}} {{route}} p95"
         },
         {
           "refId": "C",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "range": true,
-          "expr": "histogram_quantile(0.99, sum by (instance, route, le) (rate(qdb_rest_http_request_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\"}[$__rate_interval]))) >= 0",
+          "expr": "histogram_quantile(0.99, sum by (instance, route, le) (rate(qdb_rest_http_request_duration_seconds_bucket{cluster=\"$cluster\", instance=~\"$rest_host\", route=~\"$route\"}[$__rate_interval]))) >= 0",
           "legendFormat": "{{instance}} {{route}} p99"
         }
       ],
@@ -1527,7 +1551,7 @@
       "fieldConfig": { "defaults": {}, "overrides": [] },
       "options": {
         "showTime": true,
-        "showLabels": false,
+        "showLabels": true,
         "showCommonLabels": false,
         "wrapLogMessage": true,
         "prettifyLogMessage": false,
@@ -1556,7 +1580,7 @@
       "fieldConfig": { "defaults": {}, "overrides": [] },
       "options": {
         "showTime": true,
-        "showLabels": false,
+        "showLabels": true,
         "showCommonLabels": false,
         "wrapLogMessage": true,
         "prettifyLogMessage": false,
