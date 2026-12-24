@@ -46,6 +46,12 @@ variable "architecture" {
   }
 }
 
+variable "source_ami" {
+  type        = string
+  default     = ""
+  description = "Debian 13 image to build from, for a build that can be repeated. Empty selects the newest one. It must match the filter of the source block."
+}
+
 variable "instance_type" {
   type        = string
   default     = ""
@@ -129,7 +135,9 @@ source "amazon-ebs" "monitoring_server" {
   instance_type = local.instance_type
 
   # The newest Debian 13 image is looked up by name. "debian-13-*" would also
-  # match the backports images.
+  # match the backports images. With source_ami set, the filter only checks
+  # that image.
+  source_ami = var.source_ami
   source_ami_filter {
     owners      = ["amazon"]
     most_recent = true
