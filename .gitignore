@@ -12,6 +12,7 @@ params.local.*
 
 # The settings of a node and the keys of QuasarDB users.
 node.env
+!packer/monitoring-server/files/etc/qdb-observability/node.env
 *.key
 
 # Tool state
