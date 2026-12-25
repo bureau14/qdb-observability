@@ -46,6 +46,11 @@
 - ParameterKey: ServerDataVolumeThroughputMibps
   ParameterValue: "125"
 
+# An existing bucket for metrics and logs, which no other running monitoring
+# server uses, for example example-bucket. When empty, the stack creates one.
+- ParameterKey: ServerBucketName
+  ParameterValue: ""
+
 - ParameterKey: ServerMetricsRetentionDays
   ParameterValue: "30"
 
