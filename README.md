@@ -323,13 +323,18 @@ disabled.
 The metrics and the logs are in one S3 bucket: Mimir keeps the metrics below
 `mimir/`, Loki the logs below `loki/`.
 
-The metrics and logs of the last hour or so are on the data volume only. Mimir
-uploads the metrics in blocks of one hour, about half an hour after each block
-is complete. Loki uploads logs when they are an hour old, or earlier when a
-source is quiet for 15 minutes. Both upload the rest when the server stops as
-planned. So the bucket alone is enough for a new server to show the metrics and
-logs again. On an empty data volume the newest metrics can take a minute or two
-to appear. Nothing says so meanwhile.
+The newest metrics and logs, up to about an hour and a half of them, are on the
+data volume only. Mimir uploads the metrics in blocks of one hour, about half an
+hour after each block is complete. Loki uploads logs when they are an hour old,
+or earlier when a source is quiet for 15 minutes, and up to about a quarter of an
+hour later the index without which nobody finds them. Both upload the rest when
+the server stops as planned. So the bucket alone is enough for a new server to
+show the metrics and logs again. On an empty data volume the newest metrics can
+take a minute or two to appear: 14 seconds in the test on AWS, but in a lab up to
+one minute. Nothing says so meanwhile.
+
+[What a lost or a replaced server costs](#what-a-lost-or-a-replaced-server-costs)
+has the measured losses.
 
 `metrics_retention_days` and `logs_retention_days` say how long the bucket keeps
 them. The server deletes what is older by itself, but not at once. Metrics go half
@@ -784,8 +789,10 @@ two hours, less on a node that produces many. Logs are sent as long as their
 files exist on the node under the names that the agent follows, and Loki
 refuses lines older than seven days. In the test a stop and start of the
 server left no gap in the metrics, and thirteen minutes without Loki left no
-gap in the logs. An agent that is restarted while the server is away loses
-the lines it had read and not yet delivered.
+gap in the logs. A replacement of the image under load left no gap in either, see
+[What a lost or a replaced server costs](#what-a-lost-or-a-replaced-server-costs).
+An agent that is restarted while the server is away loses the lines it had read
+and not yet delivered.
 
 ### Replace the image
 
@@ -1968,25 +1975,33 @@ Mimir, read its release notes for two things: the classic architecture, and the
 setting `block_ranges_period`.
 
 That setting makes Mimir cut blocks of one hour in place of two. Mimir calls it
-experimental. It halves what is lost with the data volume. The write-ahead log,
-the blocks of the last hours and the working files of Mimir are in
-`/var/lib/observability/stores/mimir` on that volume, so this is what a lost
-server costs:
+experimental. It halves what is lost with the data volume, where the write-ahead
+log, the blocks of the last hours and the working files of Mimir are, in
+`/var/lib/observability/stores/mimir`.
 
-| Event                                       | Metrics that are lost                      |
-| ------------------------------------------- | ------------------------------------------ |
-| Planned stop or replacement                 | None                                       |
-| The instance is lost, the data volume stays | The last seconds that were not on disk yet |
-| The data volume is lost too                 | Up to about an hour and a half             |
+Measured on AWS, a data volume that was lost 80 seconds before a block was due
+cost 1 hour and 29 minutes of metrics. That is close to the worst moment. Mimir
+cuts a block when the metrics that it holds in memory span one and a half hours.
+The block ends at the full hour, so the last half hour stays in memory. A lost
+volume therefore costs at least half an hour and at most about an hour and a
+half.
+[What a lost or a replaced server costs](#what-a-lost-or-a-replaced-server-costs)
+has the other cases.
 
-These follow from the settings and the source code of Mimir 3.2.7, and have not
-been measured on AWS. The last row is the time that a block has to span before
-it is cut (one and a half hours), and a few minutes until it is uploaded.
+Run only in a lab, with Mimir 3.2.7 and a stand-in for S3: metrics that were
+pushed while the bucket was away survived the end of the process on the local
+disk.
 
-Run in a lab with Mimir 3.2.7 and a stand-in for S3: a stop uploaded all blocks,
-and after a start on an empty disk the metrics could be queried again, once only
-after a minute. Metrics that were pushed while the bucket was away survived the
-end of the process on the local disk.
+**The fallback.** Before you take a new version of Mimir, lose the volume of a
+test server and replace the server, as that section describes. The version fails
+when a lost volume costs more than two hours, or when a
+planned replacement loses anything. If only the first is wrong, for example
+because `block_ranges_period` is gone, a timer that calls Mimir's documented
+`/ingester/flush` once an hour can take the place of the setting. If that is not
+enough, or the classic architecture is gone, the way back is Prometheus on the
+data volume with EBS snapshots, while Loki stays on S3. Neither is built. More
+series than the largest instance that you accept can hold are a reason to leave
+this design too.
 
 By default Mimir asks the bucket only for metrics older than twelve hours, and
 hides new blocks from queries for ten. A server that starts on an empty volume
@@ -2004,24 +2019,27 @@ that logs and metrics can share a bucket, which the older client offers only as
 an experiment.
 
 The write-ahead log, the index that is being built and the working files of
-Loki are in `/var/lib/observability/stores/loki` on the data volume. That
-decides what is lost with a server:
+Loki are in `/var/lib/observability/stores/loki` on the data volume.
 
-| Event                                       | Logs that are lost                         |
-| ------------------------------------------- | ------------------------------------------ |
-| Planned stop or replacement                 | None                                       |
-| The instance is lost, the data volume stays | The last seconds that were not on disk yet |
-| The data volume is lost too                 | Up to about an hour and a half             |
+Measured on AWS, a lost data volume cost 15 to 46 minutes of logs in one run and
+30 to 60 minutes in another, depending on the stream. A stream is the lines of
+one source on one host with one level. Two things make the difference:
 
-These follow from the settings and the source code of Loki 3.7.11, and have not
-been measured on AWS. The last row is the sum of the greatest age of a chunk (one
-hour), the quiet time after which a chunk is closed (15 minutes) and the
-interval of the index (15 minutes, and a few more until it is uploaded). The
-defaults of Loki would make it almost three hours. The price is more and
-smaller objects in the bucket.
+- Every stream closes its chunk once an hour, at a moment of its own, and only
+  then uploads it.
+- A chunk in the bucket counts only when the index that names it is there too.
+  The index follows up to about a quarter of an hour later. In the test, chunks
+  from a span of 18 minutes were in the bucket and lost all the same.
 
-Run in a lab with Loki 3.7.11 and a stand-in for S3: a stop uploaded chunk and
-index, and a start on an empty disk then showed the line. Lines that were pushed
+So a stream that logs all the time can lose about an hour and a quarter. By the
+source code of Loki, one that goes quiet just before its chunk is an hour old
+waits 15 minutes more, which makes about an hour and a half. That case was not
+run. The defaults of Loki would make it almost three hours. The price is more
+and smaller objects in the bucket.
+[What a lost or a replaced server costs](#what-a-lost-or-a-replaced-server-costs)
+has the other cases.
+
+Run only in a lab, with Loki 3.7.11 and a stand-in for S3: lines that were pushed
 while the bucket was away survived the end of the process on the local disk.
 
 Loki deletes logs from the bucket when their retention ends, about two hours
@@ -2039,6 +2057,47 @@ week longer. Raise it before you raise the retention: otherwise it deletes logs
 that the index still names. The deployment makes no such rule.
 
 Loki gets 20 percent of the memory of the instance as a soft limit.
+
+### What a lost or a replaced server costs
+
+Measured on AWS with the default instance type (`t4g.medium`), Mimir 3.2.7 and
+Loki 3.7.11. Next to the [test fixtures](#test-fixtures), one node pushed 50,000
+series every 15 seconds and 12,000 log lines a minute in 10 streams, made so that
+every missing sample and line can be found. The server held 65,778 series.
+
+| Event                                                | Metrics that are lost | Logs that are lost                                    | Back in service                                                                 |
+| ---------------------------------------------------- | --------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Planned replacement by a new image                   | None                  | None                                                  | Grafana 1 minute 55 seconds after the second update of CloudFormation had ended |
+| The server dies without a shutdown, its volume stays | 30 seconds            | 13 seconds                                            | After 25 seconds                                                                |
+| The data volume is lost too                          | 1 hour 29 minutes     | 15 to 46 minutes, in a second run 30 to 60, by stream | Mimir after 7 seconds, Loki after 5                                             |
+
+- **Planned replacement.** There was no server for about 2 minutes and 20
+  seconds. The old one uploaded at its stop what only the volume held, and the
+  nodes sent afterwards what they had held back. Mimir answered two pushes with
+  status 500 while it started, and the nodes sent those again too.
+- **Without a shutdown.** The instance was reset under load. The nodes lost
+  nothing on their side. What is lost is what the server had taken in and not yet
+  written to the disk: for the metrics, the two scrapes before the reset.
+- **With the volume.** Mimir and Loki were killed and their directories deleted,
+  80 seconds before Mimir would have cut a block. The older metrics in the bucket
+  could be queried in Grafana after 14 seconds. Nine minutes after the loss, at
+  the first check, all 31 alert rules evaluated and both scripts of
+  [Check a deployment](#check-a-deployment) passed. Loki alone was killed in the
+  second run. How much is lost depends on the moment, see
+  [Metrics storage](#metrics-storage-mimir-on-s3) and
+  [Log storage](#log-storage-loki-on-s3). Grafana's database was not part of this
+  test: it is on the volume too, and the bucket has no copy of it.
+
+Not run on AWS:
+
+- A full day of compaction, and the removal of data at the end of its retention,
+  which takes about two and a half days at the least.
+- The bucket out of reach, for a running server and at a start, with the alert
+  "Object storage fails" and the recovery. What
+  [When the bucket is out of reach](#when-the-bucket-is-out-of-reach) says rests
+  on the source code and on lab runs with a stand-in for S3.
+- 300,000 series, which is the limit of the server.
+- A customer managed KMS key for the bucket, and a bucket that is passed in.
 
 ### Transport: nodes push
 
@@ -2123,11 +2182,24 @@ The alert "Metrics are lost on the way to the server" fires for the first four,
 also when it happens only once. "Metrics series nearly exhausted" fires at 80% of
 the limit on series.
 The limit on series protects the memory of the server, which Mimir shares with
-Loki and Grafana. It is an upper bound and no promise: how many series the
-default instance can hold has not been measured. To store more, take a larger
-instance type and build an image with a higher `max_global_series_per_user`.
-Nodes that together send more than 100,000 samples a second are asked to wait and
-send again.
+Loki and Grafana. It is an upper bound and no promise: the most that the default
+instance held in a test is 65,778 series. To store more than the limit, take a
+larger instance type and build an image with a higher
+`max_global_series_per_user`. Nodes that together send more than 100,000 samples a
+second are asked to wait and send again.
+
+What the default instance used under the load of
+[that test](#what-a-lost-or-a-replaced-server-costs), with 65,778 series and
+12,000 log lines a minute:
+
+| What                       | Used                                                                    |
+| -------------------------- | ----------------------------------------------------------------------- |
+| Memory                     | 1.3 of 3.8 GiB: Mimir 440 MB, Grafana 360 MB, Alloy 280 MB, Loki 200 MB |
+| Data volume, after 2 hours | Mimir 433 MB, Loki 16 to 20 MB, Grafana's database a few MB             |
+| Bucket, after 2 hours      | 26 MB for one block with 26 minutes of metrics                          |
+
+Mimir keeps a block on the volume for four hours after its upload, so two hours
+do not show the most that it takes there.
 
 ### One implementation for Terraform and CloudFormation
 
@@ -2215,7 +2287,8 @@ is current when the image is built.
 - The server's own CA is unknown to browsers. Import it, or give the server a
   certificate of your own.
 - Grafana's database stays in one availability zone, on one EBS volume. The
-  metrics and logs are in S3, except for the last hour or so.
+  metrics and logs are in S3, except for the newest, up to about an hour and a
+  half of them.
 - Alerts go to a standard SNS topic only, not to a FIFO topic.
 - Debian 13 only.
 - Dashboards and alert rules change with a new image, not at run time.
