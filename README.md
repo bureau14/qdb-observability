@@ -578,7 +578,11 @@ What a change does depends on the setting:
   access block, and then report an error at every `apply` until it is empty.
 - **The permissions boundary**: the role changes in place.
 - **The KMS key** and **the availability zone** cannot change, see "Move to
-  another zone".
+  another zone". OpenTofu and Terraform do accept it when `kms_key_arn` is
+  emptied, but do not do that. The volumes keep their key, while the instance
+  role loses the right to use it, and the server can no longer read what is
+  already in the bucket. When it has to be, first attach a policy for the key to
+  the role, as for another key in [The bucket](#the-bucket).
 - **The name** must stay as it is. A new `name` in OpenTofu or Terraform
   replaces the security groups, the role, the push policy, the secrets and a
   bucket that the deployment created.

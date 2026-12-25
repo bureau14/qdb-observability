@@ -41,7 +41,9 @@
 #   place.
 # - A move to another zone or KMS key fails during the update, which is then
 #   rolled back. Terraform refuses it at plan time. When the key setting is
-#   emptied later, Terraform leaves the volumes with the key they have.
+#   emptied later, Terraform leaves the volumes with the key they have, but
+#   takes the key from the role, which then cannot read the objects that are
+#   in the bucket.
 # - A secret that somebody deleted is not made again by an update of the stack.
 #   Terraform makes a new one at the next apply.
 # - The output InstanceId does not exist while the instance is disabled. In
