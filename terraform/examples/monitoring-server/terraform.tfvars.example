@@ -2,11 +2,13 @@
 # The module rejects the placeholders below.
 
 region = "us-east-1"
-name   = "qdb-monitoring"
 
-ami_id    = "ami-xxxxxxxxxxxxxxxxx"
 vpc_id    = "vpc-xxxxxxxxxxxxxxxxx"
 subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
+
+# The server runs the last image that build.sh built in this account and
+# region. Set this to use a certain one, or to stay on it after a build.
+# ami_id = "ami-xxxxxxxxxxxxxxxxx"
 
 # Who may open Grafana. Without one of these three, nobody can. Every source
 # that is set is admitted, so name the narrowest one that works, such as the
@@ -35,7 +37,10 @@ subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
 # kms_key_arn              = "arn:aws:kms:us-east-1:111122223333:key/example"
 # permissions_boundary_arn = "arn:aws:iam::111122223333:policy/example"
 
-# The rest shows the defaults.
+# The rest shows the defaults. A second server needs a name of its own. Do not
+# change a name after the first apply.
+# name                         = "qdb-observability"
+# ami_ssm_parameter_name       = "/qdb/observability/server/ami-id"
 # instance_type                = "t4g.medium"
 # instance_enabled             = true
 # private_ip                   = ""
