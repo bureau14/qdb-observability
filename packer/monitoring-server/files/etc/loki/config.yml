@@ -71,8 +71,9 @@ compactor:
 
 limits_config:
   retention_period: ${QDB_OBS_LOGS_RETENTION}
-  # Nobody needs the delete API, and Grafana can reach it. Retention works
-  # without it.
+  # Nobody needs the delete API. Grafana passes no delete request on, but Loki
+  # has no authentication, so any process on the server could send one.
+  # Retention works without it.
   deletion_mode: disabled
   # What Loki does not store, whatever a node sends:
   # - lines older than a week. A node that starts shipping an existing log
