@@ -78,11 +78,31 @@ variable "instance_type" {
 
 variable "monitoring_server_address" {
   type        = string
-  description = "Private IP address of the monitoring server, its private_ip output."
+  description = "Address of the monitoring server: its private_ip output, or its dns_name when it has one."
 
   validation {
-    condition     = can(cidrnetmask("${var.monitoring_server_address}/32"))
-    error_message = "The monitoring_server_address must be an IPv4 address."
+    condition     = can(regex("^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$", var.monitoring_server_address))
+    error_message = "The monitoring_server_address must be an IPv4 address or a DNS name, without a scheme and a port."
+  }
+}
+
+variable "push_secret_arn" {
+  type        = string
+  description = "ARN of the secret with the push token and the CA of the monitoring server, its push_secret_arn output."
+
+  validation {
+    condition     = can(regex("^arn:[a-z0-9-]+:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$", var.push_secret_arn))
+    error_message = "The push_secret_arn must be the ARN of a Secrets Manager secret."
+  }
+}
+
+variable "push_policy_arn" {
+  type        = string
+  description = "ARN of the IAM policy that allows reading that secret, the push_policy_arn output of the monitoring server."
+
+  validation {
+    condition     = can(regex("^arn:[a-z0-9-]+:iam::[0-9]{12}:policy/.+$", var.push_policy_arn))
+    error_message = "The push_policy_arn must be the ARN of an IAM policy."
   }
 }
 
