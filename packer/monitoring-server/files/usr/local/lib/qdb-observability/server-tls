@@ -153,6 +153,18 @@ prepare_certificate() {
 
 # --- the push secret -------------------------------------------------------------
 
+# An apply and a rotation both read the push secret and write it back. The
+# lock keeps the one from writing the old token over the new one of the other.
+# It ends with the process, or with unlock_push_secret.
+lock_push_secret() {
+  exec 9>"$RUN/push-secret.lock"
+  flock 9 || die "cannot lock the push secret"
+}
+
+unlock_push_secret() {
+  exec 9>&-
+}
+
 new_token() {
   t=$(openssl rand -hex 32) || t=''
   if [ "${#t}" -ne 64 ]; then
@@ -236,6 +248,7 @@ apply() {
   tls_secret=$(fill_secret "$tls_secret_id" new_ca) || die "cannot read or fill the secret $tls_secret_id"
   prepare_certificate "$tls_secret"
 
+  lock_push_secret
   push_secret=$(fill_secret "$push_secret_id" new_push_secret) ||
     die "cannot read or fill the secret $push_secret_id"
   publish_ca "$push_secret"
@@ -256,11 +269,14 @@ apply_through_unit() {
 }
 
 rotate_push() {
+  lock_push_secret
   push_secret=$(read_secret "$push_secret_id") || die "cannot read the secret $push_secret_id, or it has no value yet"
   new_token >"$WORK/token"
   printf '%s' "$push_secret" | field ca >"$WORK/ca.crt"
   json_of token="$WORK/token" ca="$WORK/ca.crt" >"$WORK/push.json"
   write_secret "$push_secret_id" "$WORK/push.json" || die "cannot write the secret $push_secret_id"
+  # The unit takes the lock itself.
+  unlock_push_secret
   apply_through_unit
   echo "server-tls: the server accepts the new push token and the one before it"
 }
