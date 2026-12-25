@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Checks a deployed monitoring server through the Grafana HTTP API.
 
-    python3 verify/check_server.py --grafana http://ADDRESS:3000 \
+    python3 verify/check_server.py --grafana https://ADDRESS --ca-file FILE \
         --password-file FILE [--expect-sns] [--expect-qdbd-nodes N] [--expect-rest] \
         [--expect-cluster NAME]
 
-The password is read from FILE or from the environment variable
-GRAFANA_PASSWORD. Only the Grafana port has to be reachable: Prometheus and
-Loki are queried through Grafana's datasource proxy.
+The password is read from its file or from the environment variable
+GRAFANA_PASSWORD. The CA file is the certificate in the push secret; leave it
+out for a server whose certificate this host trusts by itself. Only the
+Grafana port has to be reachable: Prometheus and Loki are queried through
+Grafana's datasource proxy.
 
 Prints one line per check. The same command is run against a server deployed
 with Terraform and one deployed with CloudFormation. The dashboards and alert
@@ -32,6 +34,7 @@ from check_dashboards import (
     clip,
     connect,
     not_negative_int,
+    opener,
     read_password,
     wait_for_grafana,
     with_params,
@@ -399,8 +402,9 @@ def parse_arguments():
 def main():
     args = parse_arguments()
     try:
-        request = connect(args.grafana, args.user, read_password(args.password_file))
-        wait_for_grafana(args.grafana, args.wait)
+        grafana = opener(args.ca_file)
+        request = connect(grafana, args.grafana, args.user, read_password(args.password_file))
+        wait_for_grafana(grafana, args.grafana, args.wait)
     except CheckError as e:
         print(f"check_server: {e}", file=sys.stderr)
         return 2
