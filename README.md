@@ -731,6 +731,16 @@ ARN. For the push secret, give every node the new one as
 the TLS secret the server makes a new CA, so steps 2 and 3 of
 [The CA of the server](#the-ca-of-the-server) apply.
 
+Only OpenTofu and Terraform make a deleted secret again, at the next `apply`.
+CloudFormation does not notice that one is gone, and without the TLS secret or
+the push secret nginx does not start at the next boot. Bring the secret back
+while Secrets Manager still keeps it, which is 30 days unless the deletion said
+otherwise. Its value and its ARN are then as before:
+
+```
+aws secretsmanager restore-secret --secret-id <secret ARN>
+```
+
 ### Protect the data
 
 Nothing protects the data volume and the secrets by default, so that a
