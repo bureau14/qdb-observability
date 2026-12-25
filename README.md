@@ -711,11 +711,12 @@ they have read the secret, and lose nothing.
 A node keeps the address or name that it was deployed with. Only the token and
 the CA reach it by themselves. In this order all of them go on pushing:
 
-1. Make the DNS record. When the server has a certificate of your own, first
-   put one into the TLS secret that covers the old name and the new one.
-2. Set `dns_name` and apply. The certificate that the server's own CA signs
-   covers the address and the new name. An earlier name is no longer in it:
-   nodes that use one wait until step 3.
+1. Make the DNS record. When the nodes use an earlier name, prepare the
+   server for both names. With a certificate of your own, put one into the TLS
+   secret that covers the old name and the new one. With the server's own CA,
+   give the nodes the server's address as `QDB_OBS_SERVER` first: its
+   certificate covers the address and only one name.
+2. Set `dns_name` and apply.
 3. Give every node the new name as `QDB_OBS_SERVER`, see
    [At deployment](#at-deployment).
 4. Only then, if you want one, give the server a certificate of your own that
@@ -1250,6 +1251,50 @@ example `--set cluster=NAME --set host=NAME` for another host on Node.
 Both wait 30 seconds for Grafana to answer, or as long as `--wait SECONDS`
 says. On a new server Grafana answers before every rule was evaluated and
 before the first metrics and logs are in: give it a few minutes more.
+
+### Check what a node may do
+
+`check_ingestion.py` runs on a node and checks that the node can push and can
+do nothing else. A push without a token or with a wrong one must be refused,
+and so must every request with the token that is not a push, such as a query.
+It takes the address, the token and the CA from the settings of Alloy and must
+run as root. Its pushes are empty, so it stores nothing.
+
+The script is one file and a node has no copy of it. This sends it to the node
+with Run Command, runs it there and prints the result. Nothing stays on the
+node:
+
+```
+node=<instance id of a node>
+script="$(base64 < verify/check_ingestion.py | tr -d '\n')"
+command_id="$(aws ssm send-command --document-name AWS-RunShellScript \
+  --instance-ids "$node" \
+  --parameters "commands=[\"echo $script | base64 -d | python3 -\"]" \
+  --query Command.CommandId --output text)"
+aws ssm wait command-executed --command-id "$command_id" --instance-id "$node"
+aws ssm get-command-invocation --command-id "$command_id" --instance-id "$node" \
+  --query '[StandardOutputContent, StandardErrorContent]' --output text
+```
+
+It prints one line for each check and has the same exit status as the other
+two: 0, 1 or 2. Run Command calls the last two `Failed`, and `wait` then ends
+with an error; the last command shows why. Each run leaves about twenty
+refused requests in the journal of nginx on the server, some of them with
+`may_push=0`.
+
+A node reaches only port 8443, because the security group of the server admits
+it to nothing else. What the server itself would answer on the other ports is
+checked with `--all-ports`: Grafana's port must serve no plain HTTP, and the
+ports of Grafana, Prometheus, Loki and Alloy must refuse a connection. For
+the time of that check, admit the node to every port of the server's group:
+
+```
+rule=(--group-id <security_group_id> --protocol tcp --port 0-65535 \
+  --cidr <address of the node>/32)
+aws ec2 authorize-security-group-ingress "${rule[@]}"
+# Run the check as above, with "python3 - --all-ports" in the command.
+aws ec2 revoke-security-group-ingress "${rule[@]}"
+```
 
 ## Test fixtures
 
