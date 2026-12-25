@@ -1012,14 +1012,15 @@ depends on the setting:
   CloudFormation replaces the instance, see "Replace the image". It cannot
   shrink.
 - **The address** (`private_ip`): the instance is replaced, see "Replace the
-  image". With a new address every node needs its new `QDB_OBS_SERVER`, or,
+  image". With a new address every node needs its new `QDB_OBS_SERVER`, or its
+  two new URLs when it has those, or,
   with a `dns_name`, your DNS record its new address. CloudFormation refuses a
   new address while another stack imports it or, without a `dns_name`, a URL:
   put the present values in place of the imports first.
 - **The DNS name** (`dns_name`): a stop and a start. The server's own
   certificate then covers the address and the new name, so nodes that push to
   the address go on. Nodes that push to an earlier name hold their data back
-  until they have the new one as `QDB_OBS_SERVER`. See
+  until they have the new one, as `QDB_OBS_SERVER` or in their two URLs. See
   [A new DNS name while clusters are connected](#a-new-dns-name-while-clusters-are-connected).
 - **The bucket** (`bucket_name`): a stop and a start. The metrics and logs so far
   stay in the old bucket, and Grafana no longer shows them. What is still on the
@@ -1190,8 +1191,9 @@ stack is rolled back. Do not count on a snapshot from it.
 
 Deploy a second server under another name in the new zone instead, attach
 its ingest clients group to the nodes and its push policy to their roles, and
-give them its `QDB_OBS_SERVER` and `QDB_OBS_PUSH_SECRET_ID`. Keep the old server
-until nobody needs its data any more, then remove it.
+give them its `QDB_OBS_SERVER`, or its two URLs when they have those, and its
+`QDB_OBS_PUSH_SECRET_ID`. Keep the old server until nobody needs its data any
+more, then remove it.
 
 The new server can also take over the metrics and logs: deploy it with the old
 one's `bucket_name`. Two servers must never share a bucket, so stop the old one
@@ -1650,7 +1652,7 @@ write_files:
 
 | Setting                           | Default                                      | Meaning                                                                                                                                                  |
 | --------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `QDB_OBS_SERVER`                  | required, unless both URLs below are set     | The server's `private_ip`, or its `dns_name` when it has one                                                                                             |
+| `QDB_OBS_SERVER`                  | required, unless both URLs below are set     | The server's `private_ip`, or its `dns_name` when it has one. Not used when both URLs below are set                                                      |
 | `QDB_OBS_PUSH_SECRET_ID`          | none                                         | The server's `push_secret_arn`: the secret with the token and the CA for the pushes, see "The push credential". Without it the server refuses every push |
 | `QDB_OBS_CLUSTER`                 | `quasardb`                                   | Value of the `cluster` label                                                                                                                             |
 | `QDB_OBS_HOST`                    | the hostname                                 | Value of the `instance` label of metrics and the `host` label of logs. Unique in the cluster: two hosts with one name mix their data                     |
