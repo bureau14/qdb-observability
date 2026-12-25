@@ -1,7 +1,7 @@
-# The first four have the names that the commands in the README read.
+# The first five have the names that the commands in the README read.
 
 output "instance_id" {
-  description = "ID of the monitoring server instance."
+  description = "ID of the monitoring server instance, absent when the instance is not enabled."
   value       = module.monitoring_server.instance_id
 }
 
@@ -18,6 +18,11 @@ output "admin_secret_arn" {
 output "push_secret_arn" {
   description = "ARN of the Secrets Manager secret that holds the push token and the CA certificate."
   value       = module.monitoring_server.push_secret_arn
+}
+
+output "bucket_name" {
+  description = "Name of the S3 bucket for metrics and logs. Empty it before the destroy."
+  value       = module.monitoring_server.bucket_name
 }
 
 output "node_instance_ids" {

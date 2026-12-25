@@ -1,12 +1,18 @@
 # A monitoring server and a cluster that pushes to it, in one root. The cluster
 # is the test fixture of this repository. Put your own cluster in its place: it
 # needs the same one object.
+#
+# The server stores the metrics and logs in a bucket that it creates here. AWS
+# deletes no bucket that holds objects, so to remove everything, first apply
+# with instance_enabled = false, then empty the bucket that the output
+# bucket_name names, and then run the destroy.
 
 module "monitoring_server" {
   source = "../../modules/monitoring-server"
 
-  name = var.server_name
-  tags = var.tags
+  name             = var.server_name
+  tags             = var.tags
+  instance_enabled = var.instance_enabled
 
   vpc_id    = var.vpc_id
   subnet_id = var.subnet_id
@@ -17,8 +23,8 @@ module "monitoring_server" {
 }
 
 # The cluster uses the security group and the policy of the server. Because it
-# takes them from the output, it is created after them, and one destroy removes
-# it before them.
+# takes them from the output, it is created after them, and the destroy removes
+# it before them. It can stay while the server is disabled.
 #
 # WARNING: the database of the fixture is on the root volumes of its nodes. A
 # change of an image, of the cluster's name or of the server's URLs replaces

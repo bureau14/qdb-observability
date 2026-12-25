@@ -21,6 +21,9 @@ rest_ami_id = "ami-xxxxxxxxxxxxxxxxx"
 # server_name  = "qdb-observability"
 # cluster_name = "qdb-fixture"
 
+# Set this to false before a removal, see main.tf.
+# instance_enabled = true
+
 tags = {
   Environment = "example"
 }
