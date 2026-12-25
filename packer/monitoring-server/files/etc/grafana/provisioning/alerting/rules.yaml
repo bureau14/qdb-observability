@@ -108,8 +108,9 @@ groups:
           description: >-
             Observed: {{ $values.A.Value }}, where 1 is reporting. The host reported during the last day, and now sends no
             host metrics or its agent cannot read them. The other alerts of this host follow from this one.
-            First check: is the instance running, and can it reach the monitoring server on port 9090?
-            Then run "systemctl status alloy" on it.
+            First check: is the instance running, and can it reach the monitoring server on port 8443?
+            Then run "systemctl status alloy" on it. When it runs, look at the journal of nginx on the monitoring
+            server: a push with status 503 had no valid token.
         data:
           - refId: A
             datasourceUid: prometheus

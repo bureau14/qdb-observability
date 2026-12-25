@@ -5,7 +5,8 @@
 auth_enabled: false
 
 server:
-  http_listen_address: 0.0.0.0
+  # Loki has no authentication. Pushes from other hosts come through nginx.
+  http_listen_address: 127.0.0.1
   http_listen_port: 3100
   # Only this process talks gRPC to itself.
   grpc_listen_address: 127.0.0.1
@@ -47,8 +48,8 @@ compactor:
 
 limits_config:
   retention_period: ${QDB_OBS_LOGS_RETENTION}
-  # The push port has no authentication: whoever may push must not be able to
-  # delete the logs of others. Retention works without the delete API.
+  # Nobody needs the delete API, and Grafana can reach it. Retention works
+  # without it.
   deletion_mode: disabled
   # What Loki does not store, whatever a node sends:
   # - lines older than a week. A node that starts shipping an existing log

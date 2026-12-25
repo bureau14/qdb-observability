@@ -318,10 +318,11 @@ configure_grafana() {
   topic_arn=$(setting QDB_OBS_ALERT_SNS_TOPIC_ARN '')
   [ -n "$secret_id" ] || die "QDB_OBS_ADMIN_SECRET_ID is not set"
   address=$(hostname -I | cut -d' ' -f1)
+  host=$(setting QDB_OBS_DNS_NAME "$address")
 
   cat >"$RUN/grafana.env" <<EOF
 GF_SECURITY_ADMIN_USER=$ADMIN_USER
-GF_SERVER_ROOT_URL=http://$address:3000/
+GF_SERVER_ROOT_URL=https://$host/
 QDB_OBS_NAME=$name
 EOF
 
