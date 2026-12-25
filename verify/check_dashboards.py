@@ -5,9 +5,11 @@ The dashboards are read from the Grafana HTTP API, so the check covers what
 Grafana serves and not the files on disk. The template variables are resolved,
 and every query of every panel runs through Grafana's own query endpoint.
 
-    check_dashboards.py --grafana http://localhost:3000 --password-file FILE
+    check_dashboards.py --grafana https://ADDRESS --ca-file FILE --password-file FILE
 
-The password comes from --password-file or from GRAFANA_PASSWORD.
+The password comes from --password-file or from GRAFANA_PASSWORD. The CA file
+is the certificate in the push secret. Leave it out for a server whose
+certificate this host trusts by itself.
 
 A panel passes when every query it shows returns a value that is not null.
 The panels in MAY_BE_EMPTY may also return nothing. A query or a template
@@ -24,6 +26,7 @@ import itertools
 import json
 import os
 import re
+import ssl
 import sys
 import time
 import urllib.error
@@ -106,12 +109,22 @@ class RefuseRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
-OPENER = urllib.request.build_opener(RefuseRedirects)
-
-
-def fetch_once(r: urllib.request.Request, timeout_s: float) -> bytes:
+def opener(ca_file: Optional[str]) -> urllib.request.OpenerDirector:
+    """Trusts the certificates in the file and no others, or without a file those that this host trusts."""
     try:
-        with OPENER.open(r, timeout=timeout_s) as response:
+        context = ssl.create_default_context(cafile=os.path.expanduser(ca_file) if ca_file else None)
+    except OSError as e:
+        raise CheckError(f"cannot use the CA file: {e}")
+    return urllib.request.build_opener(RefuseRedirects, urllib.request.HTTPSHandler(context=context))
+
+
+def is_untrusted(e: Exception) -> bool:
+    return isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError)
+
+
+def fetch_once(o: urllib.request.OpenerDirector, r: urllib.request.Request, timeout_s: float) -> bytes:
+    try:
+        with o.open(r, timeout=timeout_s) as response:
             return response.read()
     except urllib.error.HTTPError as e:
         if 300 <= e.code < 400:
@@ -123,26 +136,28 @@ def fetch_once(r: urllib.request.Request, timeout_s: float) -> bytes:
         kind = Unavailable if e.code in RETRY_STATUS else CheckError
         raise kind(f"HTTP {e.code}: {error_text(body)}")
     except (OSError, http.client.HTTPException) as e:
+        if is_untrusted(e):
+            raise CheckError(f"the certificate of the server is not trusted, see --ca-file: {clip(e)}")
         # HTTPException: an answer that was cut off, as at a restart.
         raise Unavailable(clip(e) or type(e).__name__)
 
 
-def fetch(r: urllib.request.Request) -> bytes:
+def fetch(o: urllib.request.OpenerDirector, r: urllib.request.Request) -> bytes:
     """Send a request. A Grafana that is restarting is retried."""
     for delay in RETRY_DELAYS_S:
         try:
-            return fetch_once(r, timeout_s=60)
+            return fetch_once(o, r, timeout_s=60)
         except Unavailable:
             time.sleep(delay)
-    return fetch_once(r, timeout_s=60)
+    return fetch_once(o, r, timeout_s=60)
 
 
-def wait_for_grafana(url: str, seconds: float) -> None:
+def wait_for_grafana(o: urllib.request.OpenerDirector, url: str, seconds: float) -> None:
     """Return once Grafana answers. The request carries no password."""
     deadline = time.monotonic() + seconds
     while True:
         try:
-            fetch_once(urllib.request.Request(f"{url}/api/health"), timeout_s=10)
+            fetch_once(o, urllib.request.Request(f"{url}/api/health"), timeout_s=10)
             return
         except Unavailable as e:
             left = deadline - time.monotonic()
@@ -151,13 +166,13 @@ def wait_for_grafana(url: str, seconds: float) -> None:
             time.sleep(min(left, 3))
 
 
-def connect(url: str, user: str, password: str) -> Request:
+def connect(o: urllib.request.OpenerDirector, url: str, user: str, password: str) -> Request:
     token = base64.b64encode(f"{user}:{password}".encode()).decode()
     headers = {"Authorization": f"Basic {token}", "Content-Type": "application/json"}
 
     def request(path: str, body: Any = None) -> Any:
         data = None if body is None else json.dumps(body).encode()
-        raw = fetch(urllib.request.Request(url + path, data, headers))
+        raw = fetch(o, urllib.request.Request(url + path, data, headers))
         try:
             return json.loads(raw)
         except ValueError:
@@ -989,12 +1004,17 @@ def base_url(text: str) -> str:
     except ValueError:
         valid = False
     if not valid or "@" in text or "?" in text or "#" in text or re.search(r"\s", text):
-        raise argparse.ArgumentTypeError("expected a URL such as http://10.0.0.10:3000")
+        raise argparse.ArgumentTypeError("expected a URL such as https://10.0.0.10")
     return text.rstrip("/")
 
 
 def add_connection_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--grafana", required=True, type=base_url, metavar="URL")
+    p.add_argument(
+        "--ca-file",
+        metavar="FILE",
+        help="CA certificate of the server in PEM form (default: the CAs that this host trusts)",
+    )
     p.add_argument("--user", default="admin")
     p.add_argument(
         "--password-file", metavar="FILE", help="without it the password is read from GRAFANA_PASSWORD"
@@ -1052,8 +1072,9 @@ def last_minutes(n: int) -> TimeRange:
 
 
 def run_check(a: argparse.Namespace) -> Dict[str, Any]:
-    request = connect(a.grafana, a.user, read_password(a.password_file))
-    wait_for_grafana(a.grafana, a.wait)
+    o = opener(a.ca_file)
+    request = connect(o, a.grafana, a.user, read_password(a.password_file))
+    wait_for_grafana(o, a.grafana, a.wait)
     served = [fetch_dashboard(request, d["uid"]) for d in find_dashboards(request, a.folder)]
     overrides = dict(a.overrides)
     refuse_unknown_overrides(overrides, served)
