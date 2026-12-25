@@ -34,7 +34,7 @@ newer. Set an upper bound for the provider in your root.
 | `instance_type`                 | `string`      | `"t4g.medium"` | Must have the architecture of the image                                                                                  |
 | `instance_enabled`              | `bool`        | `true`         | `false` removes the instance and keeps everything else                                                                   |
 | `root_volume_size_gb`           | `number`      | `16`           | At least the size of the root snapshot of the image                                                                      |
-| `data_volume_size_gb`           | `number`      | `50`           | Volume for all metrics and logs                                                                                          |
+| `data_volume_size_gb`           | `number`      | `50`           | Volume for the metrics, Grafana's database and the newest logs                                                           |
 | `data_volume_iops`              | `number`      | `3000`         | From 3000 to 80000                                                                                                       |
 | `data_volume_throughput_mibps`  | `number`      | `125`          | From 125 to 2000                                                                                                         |
 | `bucket_name`                   | `string`      | `""`           | Existing bucket that no other running monitoring server uses. Empty creates one                                          |
@@ -58,7 +58,7 @@ value is known at plan time, and the server then waits for the bucket.
 
 ## Bucket
 
-The bucket is for metrics and logs. The image does not use it yet. The README
+The bucket holds the logs. The metrics are still on the data volume. The README
 of the repository says
 [what a bucket of your own needs](../../../README.md#the-bucket). A `destroy`
 fails while a bucket that the module created holds objects, so keep to the
@@ -92,6 +92,6 @@ empty, and the server fills them at its first boot.
 | `tls_secret_arn`                  | The secret with the server's own CA, or with your certificate |
 | `push_secret_arn`                 | The secret with the push token and the CA certificate         |
 | `push_policy_arn`                 | The policy that lets a node read that secret                  |
-| `data_volume_id`                  | The volume with all metrics and logs                          |
+| `data_volume_id`                  | The volume with the metrics and Grafana's database            |
 | `bucket_name`                     | The bucket, created or passed in                              |
 | `iam_role_name`                   | The role of the instance                                      |
