@@ -2099,21 +2099,22 @@ the `.example` variable file first and fill it in.
    `ServerAlertSnsTopicArn`).
 4. Deploy the cluster with these values:
 
-   | Variable of the cluster           | Comes from                                                                            |
-   | --------------------------------- | ------------------------------------------------------------------------------------- |
-   | `qdbd_ami_id`, `rest_ami_id`      | The two fixture images                                                                |
-   | `monitoring_server_address`       | The server's output `private_ip` (`PrivateIp`), or its `dns_name`                     |
-   | `ingest_client_security_group_id` | The server's output `ingest_client_security_group_id` (`IngestClientSecurityGroupId`) |
-   | `push_secret_arn`                 | The server's output `push_secret_arn` (`PushSecretArn`)                               |
-   | `push_policy_arn`                 | The server's output `push_policy_arn` (`PushPolicyArn`)                               |
+   | Variable of the cluster      | Comes from                                                                                                                                       |
+   | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+   | `qdbd_ami_id`, `rest_ami_id` | The two fixture images                                                                                                                           |
+   | `ingest`                     | What `tofu output ingest` prints in the directory of the server. With CloudFormation, five outputs of the stack, which the `.example` file names |
+
+   The cluster has no variable for the region. It goes to that of `AWS_REGION`,
+   which must be the region of the server:
 
    ```
+   export AWS_REGION=us-east-1
    (cd fixtures/opentofu/cluster && tofu init && tofu apply)
    ```
 
    **Warning:** the database is on the root volumes of the nodes. A later
    `apply` that changes an image, the name, the node count, the server's
-   address or a secret replaces nodes and destroys their data, and a
+   URLs or a secret replaces nodes and destroys their data, and a
    `destroy` deletes the secrets at once. Read the plan first.
 
 5. Give the instances ten minutes, then [check the deployment](#check-a-deployment).

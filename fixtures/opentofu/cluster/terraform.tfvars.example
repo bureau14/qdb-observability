@@ -4,8 +4,7 @@
 # WARNING: once the cluster runs, a change of most of these values replaces
 # its nodes and destroys their data.
 
-region    = "us-east-1"
-name      = "qdb-fixture"
+name     = "qdb-fixture"
 vpc_id    = "vpc-xxxxxxxxxxxxxxxxx"
 subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
 
@@ -13,14 +12,18 @@ subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
 qdbd_ami_id = "ami-xxxxxxxxxxxxxxxxx"
 rest_ami_id = "ami-xxxxxxxxxxxxxxxxx"
 
-# Outputs of the monitoring server deployment: private_ip,
-# ingest_client_security_group_id, push_secret_arn and push_policy_arn
-# (PrivateIp, IngestClientSecurityGroupId, PushSecretArn and PushPolicyArn of
-# the CloudFormation stack). A server with a dns_name is named by that.
-monitoring_server_address       = "10.0.0.10"
-ingest_client_security_group_id = "sg-xxxxxxxxxxxxxxxxx"
-push_secret_arn                 = "arn:aws:secretsmanager:us-east-1:xxxxxxxxxxxx:secret:example"
-push_policy_arn                 = "arn:aws:iam::xxxxxxxxxxxx:policy/example"
+# Where and how to push. Put what "tofu output ingest" prints in the directory
+# of the monitoring server in place of the braces and what is between them. It
+# has two more values, which the fixture does not use. Of a CloudFormation
+# stack, fill in the outputs RemoteWriteUrl, LokiPushUrl,
+# IngestClientSecurityGroupId, PushSecretArn and PushPolicyArn.
+ingest = {
+  remote_write_url                = "https://10.0.0.10:8443/api/v1/push"
+  loki_push_url                   = "https://10.0.0.10:8443/loki/api/v1/push"
+  ingest_client_security_group_id = "sg-xxxxxxxxxxxxxxxxx"
+  push_secret_arn                 = "arn:aws:secretsmanager:us-east-1:xxxxxxxxxxxx:secret:example"
+  push_policy_arn                 = "arn:aws:iam::xxxxxxxxxxxx:policy/example"
+}
 
 tags = {
   Environment = "example"
