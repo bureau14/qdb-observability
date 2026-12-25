@@ -629,7 +629,8 @@ Resources:
               # Keeps an earlier value out of reach, here and for the TLS
               # secret. A call that names no stage gets the current version,
               # which is how the server reads both, so the condition must also
-              # hold when the stage is absent.
+              # hold when the stage is absent. A call that names a version id
+              # would get any version, so no secret is read by one.
               - Sid: ReadCurrentGrafanaAdminSecret
                 Effect: Allow
                 Action: secretsmanager:GetSecretValue
@@ -637,6 +638,8 @@ Resources:
                 Condition:
                   StringEqualsIfExists:
                     secretsmanager:VersionStage: AWSCURRENT
+                  "Null":
+                    secretsmanager:VersionId: "true"
               - Sid: ReadCurrentTlsSecret
                 Effect: Allow
                 Action: secretsmanager:GetSecretValue
@@ -644,6 +647,8 @@ Resources:
                 Condition:
                   StringEqualsIfExists:
                     secretsmanager:VersionStage: AWSCURRENT
+                  "Null":
+                    secretsmanager:VersionId: "true"
               # The server also accepts the token before the current one, which
               # a node uses until it has read the new one.
               - Sid: ReadPushSecret
@@ -655,6 +660,8 @@ Resources:
                     secretsmanager:VersionStage:
                       - AWSCURRENT
                       - AWSPREVIOUS
+                  "Null":
+                    secretsmanager:VersionId: "true"
               # The first boot fills the secrets. Later the server writes only a
               # new token or CA that an operator asks for, and the CA of a
               # certificate that the operator brings. The README shows how to
@@ -717,6 +724,8 @@ Resources:
             Condition:
               StringEqualsIfExists:
                 secretsmanager:VersionStage: AWSCURRENT
+              "Null":
+                secretsmanager:VersionId: "true"
           - !If
             - HasKmsKey
             - Sid: UseKeyOfPushSecret

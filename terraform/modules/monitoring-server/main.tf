@@ -293,7 +293,8 @@ data "aws_iam_policy_document" "server" {
 
   # Keeps an earlier value out of reach, here and for the TLS secret. A call
   # that names no stage gets the current version, which is how the server reads
-  # both, so the condition must also hold when the stage is absent.
+  # both, so the condition must also hold when the stage is absent. A call that
+  # names a version id would get any version, so no secret is read by one.
   statement {
     sid       = "ReadCurrentGrafanaAdminSecret"
     actions   = ["secretsmanager:GetSecretValue"]
@@ -303,6 +304,12 @@ data "aws_iam_policy_document" "server" {
       test     = "StringEqualsIfExists"
       variable = "secretsmanager:VersionStage"
       values   = ["AWSCURRENT"]
+    }
+
+    condition {
+      test     = "Null"
+      variable = "secretsmanager:VersionId"
+      values   = ["true"]
     }
   }
 
@@ -315,6 +322,12 @@ data "aws_iam_policy_document" "server" {
       test     = "StringEqualsIfExists"
       variable = "secretsmanager:VersionStage"
       values   = ["AWSCURRENT"]
+    }
+
+    condition {
+      test     = "Null"
+      variable = "secretsmanager:VersionId"
+      values   = ["true"]
     }
   }
 
@@ -329,6 +342,12 @@ data "aws_iam_policy_document" "server" {
       test     = "StringEqualsIfExists"
       variable = "secretsmanager:VersionStage"
       values   = ["AWSCURRENT", "AWSPREVIOUS"]
+    }
+
+    condition {
+      test     = "Null"
+      variable = "secretsmanager:VersionId"
+      values   = ["true"]
     }
   }
 
@@ -405,6 +424,12 @@ data "aws_iam_policy_document" "push" {
       test     = "StringEqualsIfExists"
       variable = "secretsmanager:VersionStage"
       values   = ["AWSCURRENT"]
+    }
+
+    condition {
+      test     = "Null"
+      variable = "secretsmanager:VersionId"
+      values   = ["true"]
     }
   }
 
