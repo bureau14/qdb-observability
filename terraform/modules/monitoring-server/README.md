@@ -93,6 +93,11 @@ After another build, the next apply replaces the instance, whatever else it
 changes. The data volume and the address stay. To decide yourself when that
 happens, set `ami_id`. It must be known at plan time.
 
+Whoever may write the parameter chooses the image that the next apply runs, with
+the role of the server, its secrets and its data. The module does not check who
+owns the image. So allow `ssm:PutParameter` on it only to those who build the
+image, or set `ami_id`.
+
 **Do not put a `depends_on` on the module call.** When anything in the
 dependency changes, even a tag, the parameter is read only during the apply.
 The plan then does not know the image, and the instance is replaced although

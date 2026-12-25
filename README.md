@@ -171,6 +171,11 @@ credentials need `ssm:GetParameter` on the parameter for OpenTofu and
 Terraform, and `ssm:GetParameters` for CloudFormation. To run a certain image
 instead, set `ami_id` or `ServerAmiId`, which wins.
 
+Whoever may write this parameter chooses the image that the next deployment
+runs, with the role of the server, its secrets and its data. Neither tool checks
+who owns the image. So allow `ssm:PutParameter` on it only to those who build
+the image, or set `ami_id` or `ServerAmiId`.
+
 ### OpenTofu or Terraform
 
 ```
