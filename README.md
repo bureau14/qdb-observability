@@ -341,8 +341,9 @@ For the browser there are three ways:
 - **Give the server a certificate** that the browsers trust already.
 
 For the last one, set `dns_name` to the name in the certificate and apply.
-Then write the certificate into the TLS secret, from a file with a name that
-git ignores:
+Then write the certificate into the TLS secret, from a file outside any git
+checkout. In a checkout of this repository, and only there, git ignores the name
+`tls.local.json`:
 
 ```
 aws secretsmanager put-secret-value --secret-id <TLS secret ARN> \
