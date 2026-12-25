@@ -871,8 +871,10 @@ runs goes on writing into its bucket, once more when it stops:
    from every role. AWS deletes neither while it is in use.
 2. Remove the instance alone: set `instance_enabled` to `false`, or
    `ServerInstanceEnabled` to `"false"`, and apply or deploy.
-3. Delete the metrics and logs in the bucket. The name is the output
-   `bucket_name` (`BucketName`). For a bucket that the deployment created:
+3. Delete the metrics and logs in the bucket. **Not when another server has
+   taken the bucket over**: this would delete the data of that server. Keep the
+   bucket then, as described below. The name is the output `bucket_name`
+   (`BucketName`). For a bucket that the deployment created:
 
    ```
    aws s3 rm s3://<bucket> --recursive
