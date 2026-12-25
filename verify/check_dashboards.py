@@ -115,6 +115,8 @@ def opener(ca_file: Optional[str]) -> urllib.request.OpenerDirector:
         context = ssl.create_default_context(cafile=os.path.expanduser(ca_file) if ca_file else None)
     except OSError as e:
         raise CheckError(f"cannot use the CA file: {e}")
+    # Python 3.13 refuses private CAs without a key usage, which Alloy and browsers accept.
+    context.verify_flags &= ~ssl.VERIFY_X509_STRICT
     return urllib.request.build_opener(RefuseRedirects, urllib.request.HTTPSHandler(context=context))
 
 
