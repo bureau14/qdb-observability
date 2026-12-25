@@ -4,7 +4,7 @@ Documentation=https://github.com/bureau14/qdb-observability
 Requires=var-lib-observability.mount qdb-observability-settings.service
 After=var-lib-observability.mount qdb-observability-settings.service network-online.target
 Wants=network-online.target
-Before=prometheus.service loki.service qdb-observability-grafana.service
+Before=prometheus.service mimir.service loki.service qdb-observability-grafana.service
 
 [Service]
 Type=oneshot

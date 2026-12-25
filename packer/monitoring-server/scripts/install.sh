@@ -1,15 +1,15 @@
 #!/bin/bash
-# Installs the monitoring server: nginx, Prometheus, Loki, Grafana, the node
-# component for the server's own metrics and logs, and the files/ tree.
+# Installs the monitoring server: nginx, Prometheus, Mimir, Loki, Grafana, the
+# node component for the server's own metrics and logs, and the files/ tree.
 # Enables the services and starts none of them: they need the settings and
 # the data volume that only a deployment provides.
 #
-# Environment: DEB_ARCH, GRAFANA_VERSION, LOKI_VERSION, PROMETHEUS_VERSION,
-# PROMETHEUS_SHA256, ALLOY_VERSION.
+# Environment: DEB_ARCH, GRAFANA_VERSION, MIMIR_VERSION, LOKI_VERSION,
+# PROMETHEUS_VERSION, PROMETHEUS_SHA256, ALLOY_VERSION.
 
 set -euo pipefail
 
-: "${DEB_ARCH:?}" "${GRAFANA_VERSION:?}" "${LOKI_VERSION:?}"
+: "${DEB_ARCH:?}" "${GRAFANA_VERSION:?}" "${MIMIR_VERSION:?}" "${LOKI_VERSION:?}"
 : "${PROMETHEUS_VERSION:?}" "${PROMETHEUS_SHA256:?}" "${ALLOY_VERSION:?}"
 
 export DEBIAN_FRONTEND=noninteractive
@@ -29,19 +29,27 @@ install_packages() {
   systemctl disable --now nginx.service
 }
 
-# Also adds the Grafana package repository, which install_grafana_and_loki
+# Also adds the Grafana package repository, which install_grafana_and_stores
 # takes its packages from.
 install_node_component() {
   bash "$BUILD_DIR/node/install.sh" --alloy-version "$ALLOY_VERSION"
 }
 
-install_grafana_and_loki() {
-  # The Loki package keeps a user that exists. The one that it makes itself
-  # has no group of its own.
-  useradd --system --user-group --no-create-home --shell /usr/sbin/nologin loki
-  apt-get install -y -q "grafana=$GRAFANA_VERSION" "loki=$LOKI_VERSION"
-  # The Loki package starts Loki at once, with storage under /tmp.
-  systemctl stop loki.service
+# make_store_user NAME
+# The packages of the stores keep a user that exists. The one that the Loki
+# package makes itself has no group of its own, and that of the Mimir package
+# has a home directory, which nothing here uses.
+make_store_user() {
+  useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$1"
+}
+
+install_grafana_and_stores() {
+  make_store_user mimir
+  make_store_user loki
+  apt-get install -y -q "grafana=$GRAFANA_VERSION" "mimir=$MIMIR_VERSION" "loki=$LOKI_VERSION"
+  # Both packages start their service at once: Loki with storage under /tmp,
+  # Mimir in the home directory that its user does not have, so it fails.
+  systemctl stop mimir.service loki.service
   rm -rf /tmp/loki
 }
 
@@ -93,13 +101,13 @@ check_metadata_rule() {
 enable_services() {
   systemctl daemon-reload
   systemctl enable qdb-observability-metadata-access.service
-  systemctl enable qdb-observability-server.service prometheus.service loki.service grafana-server.service
+  systemctl enable qdb-observability-server.service prometheus.service mimir.service loki.service grafana-server.service
   systemctl enable qdb-observability-tls.service qdb-observability-tls.timer
 }
 
 install_packages
 install_node_component
-install_grafana_and_loki
+install_grafana_and_stores
 install_prometheus
 install_files
 install_device_timeout
