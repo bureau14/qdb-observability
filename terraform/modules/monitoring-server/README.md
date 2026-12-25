@@ -70,7 +70,7 @@ module "monitoring_server" {
   ui_ingress_prefix_list_id = "pl-xxxxxxxxxxxxxxxxx"
 }
 
-# A root shows only what it declares. The commands below read these four.
+# A root shows only what it declares. The commands below read these five.
 output "grafana_url" {
   value = module.monitoring_server.grafana_url
 }
@@ -87,6 +87,10 @@ output "instance_id" {
   value = module.monitoring_server.instance_id
 }
 
+output "bucket_name" {
+  value = module.monitoring_server.bucket_name
+}
+
 # For the clusters, see "Access".
 output "ingest" {
   value = module.monitoring_server.ingest
@@ -94,7 +98,12 @@ output "ingest" {
 ```
 
 For one address range, set `ui_ingress_cidr = "10.0.0.10/32"` in place of the
-prefix list. Then:
+prefix list.
+
+The module creates an S3 bucket for the metrics and logs, and a data volume of
+20 GiB for Grafana's database and the newest of them. To use a bucket that you
+have, set `bucket_name`, see [Bucket](#bucket). A bucket that the module created
+has to be emptied before a removal, see [Removal](#removal). Then:
 
 ```sh
 tofu init
@@ -297,15 +306,33 @@ empty, and the server fills them at its first boot.
 
 ## Removal
 
-Remove the clusters first, then the server. A node that still carries the
-ingest clients group, a role that still has the push policy, or a rule of
-another group that names the server's group makes `tofu destroy` fail, and only
-after it has deleted a part of the server. In one root with the clusters, one
-`tofu destroy` keeps the order by itself.
+The order matters:
 
-`tofu destroy` deletes the data volume with all metrics and logs, and the
-secrets. The images and the SSM parameter stay:
-[Remove](../../../README.md#remove) has the commands for them.
+1. Remove the clusters. A node that still carries the ingest clients group, a
+   role that still has the push policy, or a rule of another group that names the
+   server's group makes `tofu destroy` fail, and only after it has deleted a part
+   of the server. In one root with the clusters, leave this step out: the
+   `tofu destroy` of step 4 removes them before the server.
+2. Set `instance_enabled = false` in the module call and run `tofu apply`. A
+   server that runs goes on writing into its bucket, once more when it stops.
+3. Empty the bucket that the module created. **Not when another server has taken
+   it over**, and not when you want to keep the metrics and logs:
+
+   ```sh
+   aws s3 rm "s3://$(tofu output -raw bucket_name)" --recursive
+   ```
+
+   Leave this command out for a bucket of your own that you passed in. The
+   module never deletes that one.
+
+4. Run `tofu destroy`. It deletes the data volume with Grafana's database, the
+   secrets and the bucket that the module created. While that bucket holds
+   objects, it fails there, after the volume and the secrets are gone.
+
+To keep a bucket that the module created, read
+[Remove](../../../README.md#remove) before step 2: it takes other steps. That
+section also says what to delete in a bucket of your own, and has the commands
+for the images and the SSM parameter, which stay.
 
 ## With CloudFormation
 
