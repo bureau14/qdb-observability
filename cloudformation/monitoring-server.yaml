@@ -810,6 +810,16 @@ Resources:
                   - !Sub
                     - "arn:${AWS::Partition}:s3:::${Bucket}/loki/*"
                     - Bucket: !If [CreatesBucket, !Ref ServerBucket, !Ref ServerBucketName]
+              # Mimir has no authentication, and one request to it from any
+              # process on the server marks all metrics for deletion. It does so
+              # by writing this object, which nothing else needs: the retention
+              # works without it.
+              - Sid: DenyDeletionOfAllMetrics
+                Effect: Deny
+                Action: s3:PutObject
+                Resource: !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/mimir/*/markers/tenant-deletion-mark.json"
+                  - Bucket: !If [CreatesBucket, !Ref ServerBucket, !Ref ServerBucketName]
               # S3 uses the key in the name of the caller. The condition limits
               # the role to that.
               - !If
