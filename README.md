@@ -394,11 +394,13 @@ A server that runs goes on, for a while:
   hours without the bucket every query for metrics fails, also one for recent
   data, because Mimir no longer trusts its copy of the list of blocks. The
   metrics still arrive.
-- Five alert rules look back a whole day and so need the bucket at once:
-  "QuasarDB node down", "Host not reporting", "QuasarDB REST API down",
-  "Filesystem became read-only" and "Monitoring service down". They go into the
+- Six alert rules look back further than the data volume alone can answer, and so
+  need the bucket at once. "QuasarDB node down", "Host not reporting", "QuasarDB
+  REST API down", "Filesystem became read-only" and "Monitoring service down"
+  look back a day, and "Disk fills up within a day" six hours. They go into the
   state Error, and Grafana sends an alert that says so. **A node that fails in
-  that time is not named.** The other rules go on for the 24 hours.
+  that time is not named.** The other rules go on for the 24 hours, also "Disk
+  space low" and "Disk almost full", which watch the data volume.
 
 A server that starts cannot do without the bucket. Mimir and Loki give up and
 exit, and systemd starts them again until the bucket answers. Mimir tries for a
