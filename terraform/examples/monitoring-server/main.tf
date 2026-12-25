@@ -17,6 +17,7 @@ module "monitoring_server" {
   data_volume_size_gb          = var.data_volume_size_gb
   data_volume_iops             = var.data_volume_iops
   data_volume_throughput_mibps = var.data_volume_throughput_mibps
+  bucket_name                  = var.bucket_name
   metrics_retention_days       = var.metrics_retention_days
   logs_retention_days          = var.logs_retention_days
 
