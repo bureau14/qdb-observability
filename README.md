@@ -62,6 +62,8 @@ nodes what they need through a secret.
   - The running server downloads nothing. It calls Secrets Manager and
     Systems Manager, and SNS when an alert topic is set. A route to the
     internet or VPC endpoints for these services will do.
+  - Every QuasarDB node that reports to the server calls Secrets Manager too,
+    from its own subnet, on TCP port 443.
 - For notifications, a standard SNS topic. A FIFO topic does not work.
 - A machine that can reach the private subnet, for the image build and for
   the browser that opens Grafana: a VPN, or a host inside the VPC.
@@ -696,7 +698,10 @@ A node needs three things of the server's deployment:
 
 1. The network: attach the group `ingest_client_security_group_id` to the
    node. The group opens port 8443 on the server and has no egress rule, so a
-   group of the node itself must allow the way out.
+   group of the node itself must allow the way out: to the server on TCP port
+   8443 and to Secrets Manager on TCP port 443, which the subnet reaches
+   through a NAT gateway or a VPC endpoint. A node that cannot read the push
+   secret sends nothing at all.
 2. The permission: attach the policy `push_policy_arn` to the node's role.
 3. The values: write `/etc/qdb-observability/node.env`, for example with
    cloud-init. `QDB_OBS_PUSH_SECRET_ID` is the output `push_secret_arn`:
