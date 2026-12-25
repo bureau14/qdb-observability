@@ -218,7 +218,7 @@ The AWS CLI reads a parameter list as JSON only, hence the conversion with
 | `private_ip`                    | `ServerPrivateIp`                 | chosen       | Fixed address of the server                                                         |
 | `dns_name`                      | `ServerDnsName`                   | none         | Name to use in place of the address, see below                                      |
 | `root_volume_size_gb`           | `ServerRootVolumeSizeGb`          | 16           |                                                                                     |
-| `data_volume_size_gb`           | `ServerDataVolumeSizeGb`          | 50           | Holds Grafana's database and the newest metrics and logs                            |
+| `data_volume_size_gb`           | `ServerDataVolumeSizeGb`          | 20           | Can grow later, not shrink, see [The data volume](#the-data-volume)                 |
 | `data_volume_iops`              | `ServerDataVolumeIops`            | 3000         | From 3000 to 80000, at most 500 per GiB                                             |
 | `data_volume_throughput_mibps`  | `ServerDataVolumeThroughputMibps` | 125          | From 125 to 2000, at most 0.25 per IOPS                                             |
 | `bucket_name`                   | `ServerBucketName`                | created      | Existing bucket to use, see [The bucket](#the-bucket)                               |
@@ -501,6 +501,55 @@ reached, and repeat the steps. This also puts the server back to work:
 ```sh
 sudo systemctl start mimir loki grafana-server nginx
 ```
+
+### The data volume
+
+The data volume is an EBS volume, mounted at `/var/lib/observability`. It
+outlives the instance and holds:
+
+- **Grafana's database**: users and their permissions, preferences, the
+  dashboards that somebody made by hand, silences, and the memory of which alerts
+  were sent.
+- **The key of that database**, which encrypts the credentials of datasources.
+  The datasources of this stack have none. It matters once somebody adds one that
+  does.
+- **The newest metrics and logs**: what Mimir and Loki have not uploaded yet, and
+  the last hours of metrics for fast queries.
+
+**The server is tied to this volume, and so to its availability zone.** The
+volume cannot be attached in another zone, and a server without it does not
+start Grafana, Mimir and Loki. While the zone is down there is no monitoring.
+[Move to another zone](#move-to-another-zone) shows the way to a server
+elsewhere.
+
+**Nothing backs the volume up.** The deployment makes no regular snapshots,
+and the bucket has no copy of Grafana's database. When the volume is lost:
+
+| What                                                           | After the loss                                                               |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Metrics and logs in the bucket                                 | A new server with an empty volume and the same bucket shows them again       |
+| The newest metrics and logs                                    | Lost, see [the measured losses](#what-a-lost-or-a-replaced-server-costs)     |
+| The dashboards, alert rules and datasources of this repository | Come back from the image                                                     |
+| The user `admin`, the CA and the push token                    | Come back from the secrets, so the nodes go on                               |
+| Other users, permissions, preferences, dashboards made by hand | Lost                                                                         |
+| Silences, and the memory of which alerts were sent             | Lost. Alerts that still fire are sent once more, also those you had silenced |
+| Credentials of datasources that somebody added                 | Lost, together with those datasources                                        |
+
+So keep a dashboard that you need as a file in the image, see
+[Dashboards and alerts](#dashboards-and-alerts).
+
+**The size.** 20 GiB is far more than the test needed: with 65,778 series and
+12,000 log lines a minute, Mimir, Loki and Grafana together used less than half a
+GiB after two hours. The rest is room for three things that were not measured:
+more series, up to the limit of 300,000; the compaction of a whole day, for which
+Mimir fetches the blocks of that day to the volume; and what piles up while the
+bucket is out of reach. The retention does not count, because only the bucket
+grows with it. The alert "Disk space low" fires when less than 15% is free.
+Enlarge the volume then, see [Change a setting](#change-a-setting).
+
+**An EBS volume cannot shrink.** The default was 50 GiB before the metrics and
+logs moved to the bucket. A deployment from that time that never set the size
+must set it to 50 now, see [Replace the image](#replace-the-image).
 
 ### Trust the certificate of the server
 
@@ -851,7 +900,16 @@ sudo rm -rf /var/lib/observability/prometheus /var/lib/observability/loki
 ```
 
 Take care to name these two directories exactly. Mimir and Loki now keep their
-files in `/var/lib/observability/stores`, which must stay.
+files in `/var/lib/observability/stores`, which must stay. Nothing deletes the
+two directories by itself.
+
+**From a version whose data volume had 50 GiB by default**, set
+`data_volume_size_gb` to 50 before the update, or keep `ServerDataVolumeSizeGb`
+at `"50"` in your parameters file. The default is 20 now, and an EBS volume
+cannot shrink: AWS refuses the change, and the `apply` or the stack update fails.
+An `apply` that also brings a new image can have removed the old instance by
+then. Only a new deployment gets a smaller volume, and it starts with an empty
+database of Grafana.
 
 A newer image may number its system users differently. The server hands
 the directories on the data volume to the right users when it starts.
@@ -873,7 +931,7 @@ one's `bucket_name`. Two servers must never share a bucket, so stop the old one
 for good before, as shown in
 [Check that everything is in the bucket](#check-that-everything-is-in-the-bucket),
 and set its `instance_enabled` to `false`. What only Grafana's database holds,
-such as users, stays behind.
+such as users, stays behind, see [The data volume](#the-data-volume).
 
 A bucket that the old deployment created still belongs to it. **Never empty that
 bucket when you remove the old deployment**, and follow "To keep a bucket that
@@ -2139,6 +2197,23 @@ Not run on AWS:
 - 300,000 series, which is the limit of the server.
 - A customer managed KMS key for the bucket, and a bucket that is passed in.
 
+### Grafana's database: on the data volume
+
+Grafana keeps its database, a single SQLite file, on a small EBS volume. There is
+no copy of it in S3 and no database server beside it. The volume is there in any
+case: with it, a server that dies without a shutdown loses seconds of metrics and
+logs, and without it up to about an hour and a half. A copy in S3 would always be
+a little behind, and would need a program that makes it and one that brings it
+back at a start. A database server is one more service to pay for and to
+maintain, for a few MB. The price of the volume is that the server is tied to
+one availability zone, and that the loss of the volume is the loss of what
+[The data volume](#the-data-volume) lists.
+
+By the source code of Grafana, it writes silences and the memory of which alerts
+were sent to the database only every 15 minutes and at a planned stop. So a
+server that dies without a shutdown can forget the newest of them, although the
+volume stays.
+
 ### Transport: nodes push
 
 Alloy pushes metrics with Prometheus remote write and logs with the Loki
@@ -2335,9 +2410,10 @@ is current when the image is built.
 - One push token for all nodes. It does not prove which node pushes.
 - The server's own CA is unknown to browsers. Import it, or give the server a
   certificate of your own.
-- Grafana's database stays in one availability zone, on one EBS volume. The
-  metrics and logs are in S3, except for the newest, up to about an hour and a
-  half of them.
+- The server and Grafana's database stay in one availability zone, on one EBS
+  volume without a backup, see [The data volume](#the-data-volume). The metrics
+  and logs are in S3, except for the newest, up to about an hour and a half of
+  them.
 - Alerts go to a standard SNS topic only, not to a FIFO topic.
 - Debian 13 only.
 - Dashboards and alert rules change with a new image, not at run time.

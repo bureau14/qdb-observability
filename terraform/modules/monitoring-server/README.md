@@ -34,7 +34,7 @@ newer. Set an upper bound for the provider in your root.
 | `instance_type`                 | `string`      | `"t4g.medium"` | Must have the architecture of the image                                                                                  |
 | `instance_enabled`              | `bool`        | `true`         | `false` removes the instance and keeps everything else                                                                   |
 | `root_volume_size_gb`           | `number`      | `16`           | At least the size of the root snapshot of the image                                                                      |
-| `data_volume_size_gb`           | `number`      | `50`           | Volume for Grafana's database and the newest metrics and logs                                                            |
+| `data_volume_size_gb`           | `number`      | `20`           | Volume for Grafana's database and the newest metrics and logs                                                            |
 | `data_volume_iops`              | `number`      | `3000`         | From 3000 to 80000                                                                                                       |
 | `data_volume_throughput_mibps`  | `number`      | `125`          | From 125 to 2000                                                                                                         |
 | `bucket_name`                   | `string`      | `""`           | Existing bucket that no other running monitoring server uses. Empty creates one                                          |
@@ -66,6 +66,19 @@ the repository says
 and [what a bucket of your own needs](../../../README.md#the-bucket). A `destroy`
 fails while a bucket that the module created holds objects, so keep to the
 [order of a removal](../../../README.md#remove).
+
+## Data volume
+
+The EBS volume holds Grafana's database, with its users, permissions, silences
+and the dashboards that somebody made by hand, and the newest metrics and logs.
+It ties the server to the availability zone of the subnet. Nothing backs it up:
+with the volume the database is lost, while a new server with an empty volume
+shows the metrics and logs of the bucket again. The README of the repository has
+[the whole list](../../../README.md#the-data-volume).
+
+A volume can grow but not shrink. The default of `data_volume_size_gb` was 50
+before the metrics and logs moved to the bucket. A deployment from that time that
+never set it must set 50 before it takes this version, or the `apply` fails.
 
 ## Access
 
