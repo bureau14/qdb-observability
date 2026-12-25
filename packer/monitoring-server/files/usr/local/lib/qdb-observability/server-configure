@@ -15,7 +15,9 @@
 
 set -eu
 
-SETTINGS=/etc/qdb-observability/server.env
+# SETTINGS, warn, die, setting, region_of and the functions for secrets.
+. /usr/local/lib/qdb-observability/secrets.sh
+
 SHARE=/usr/local/share/qdb-observability
 RUN=/run/qdb-observability/server
 DATA=/var/lib/observability
@@ -30,25 +32,6 @@ ENCRYPTION_KEY_FILE=$DATA/grafana-secret-key
 GRAFANA_DEFAULTS=/usr/share/grafana/conf/defaults.ini
 MAX_RETENTION_DAYS=3650
 
-warn() {
-  echo "server-configure: $*" >&2
-}
-
-die() {
-  warn "$@"
-  exit 1
-}
-
-# setting NAME DEFAULT
-# The value of the last NAME=value line. The file is read and never sourced,
-# so a value cannot run code. A file that cannot be read is an error, and
-# not the default.
-setting() {
-  v=$(awk -v name="$1=" 'index($0, name) == 1 { v = substr($0, length(name) + 1) } END { print v }' "$SETTINGS") ||
-    die "cannot read $SETTINGS"
-  printf '%s' "${v:-$2}"
-}
-
 # days NAME
 # Has no default: a guess that is too low deletes data. The deployment always
 # sets a value and allows the same range.
@@ -60,11 +43,6 @@ days() {
   [ "$d" -ge 1 ] && [ "$d" -le "$MAX_RETENTION_DAYS" ] ||
     die "$1 must be a whole number of days from 1 to $MAX_RETENTION_DAYS"
   printf '%s' "$d"
-}
-
-# region_of ARN
-region_of() {
-  printf '%s' "$1" | cut -d: -f4
 }
 
 # --- storage ---------------------------------------------------------------------
@@ -106,52 +84,6 @@ configure_storage() {
 # so a value that an operator puts into the secret takes effect at the next
 # start of this unit.
 
-# secrets_manager ARGUMENTS...
-# One bounded try: without the limits a route that drops packets holds a
-# call for minutes.
-secrets_manager() {
-  AWS_MAX_ATTEMPTS=1 aws secretsmanager "$@" --cli-connect-timeout 5 --cli-read-timeout 10
-}
-
-# reason_of_failure FILE
-# Names what went wrong in the error output of the AWS CLI. The journal goes
-# to Loki, where everybody who may push can read it, so the output itself is
-# never logged.
-reason_of_failure() {
-  code=$(sed -n 's/.*An error occurred (\([A-Za-z0-9.]*\)).*/\1/p' "$1" | head -n 1)
-  if [ -n "$code" ]; then
-    echo "$code"
-  elif grep -qi 'credentials' "$1"; then
-    echo "no credentials of the instance role"
-  elif grep -qi -e 'could not connect' -e 'timeout' -e 'timed out' "$1"; then
-    echo "no connection to Secrets Manager"
-  else
-    echo "unknown error; run the command by hand to see it"
-  fi
-}
-
-# read_secret SECRET_ID
-# Prints the secret value. Exit status 1 means the secret has no value yet,
-# and 2 means the call failed for another reason. A secret that does not
-# exist gives the same error code as one without a value, and only the text
-# tells them apart.
-read_secret() {
-  e=$RUN/aws-error
-  rc=0
-  out=$(umask 077 && secrets_manager get-secret-value --region "$(region_of "$1")" --secret-id "$1" \
-    --query SecretString --output text 2>"$e") || rc=$?
-  if [ "$rc" -eq 0 ]; then
-    printf '%s' "$out"
-  elif grep -q 'ResourceNotFoundException.*secret value' "$e"; then
-    rc=1
-  else
-    warn "cannot read the secret: $(reason_of_failure "$e")"
-    rc=2
-  fi
-  rm -f "$e"
-  return "$rc"
-}
-
 # 24 random bytes are 32 characters. A shorter result means that a command
 # of the pipeline failed.
 new_password() {
@@ -166,25 +98,10 @@ new_password() {
   printf '%s' "$n"
 }
 
-# write_first_value SECRET_ID PASSWORD
-# The value goes through a file, so that it is not on a command line. The
-# version id is the same for every writer of this secret, and Secrets Manager
-# refuses a second value under one id: of two servers that start at the same
-# time only one can write.
-write_first_value() {
-  f=$RUN/secret-value
-  e=$RUN/aws-error
-  token=$(printf '%s' "$1" | sha256sum | cut -c 1-64)
-  rc=0
-  (
-    umask 077
-    printf '{"username":"%s","password":"%s"}' "$ADMIN_USER" "$2" >"$f" &&
-      secrets_manager put-secret-value --region "$(region_of "$1")" --secret-id "$1" \
-        --client-request-token "$token" --secret-string "file://$f" >/dev/null 2>"$e"
-  ) || rc=$?
-  [ "$rc" -eq 0 ] || warn "cannot write the secret: $(reason_of_failure "$e")"
-  rm -f "$f" "$e"
-  return "$rc"
+# The first value of the secret.
+new_admin_secret() {
+  p=$(new_password) || return 1
+  printf '{"username":"%s","password":"%s"}' "$ADMIN_USER" "$p"
 }
 
 # password_in SECRET_VALUE
@@ -211,36 +128,11 @@ sys.stdout.write(password)
 '
 }
 
-# try_admin_password SECRET_ID
-# Prints the password, which it creates when the secret is empty. What counts
-# is always the value that is read back and never the one that was written:
-# another server can have been first.
-try_admin_password() {
-  rc=0
-  v=$(read_secret "$1") || rc=$?
-  if [ "$rc" -eq 1 ]; then
-    p=$(new_password) || return 1
-    write_first_value "$1" "$p" || true
-    rc=0
-    v=$(read_secret "$1") || rc=$?
-  fi
-  [ "$rc" -eq 0 ] || return 1
-  password_in "$v"
-}
-
-# admin_password SECRET_ID SECONDS
-# The instance role can take a moment to become usable on a first boot, so a
-# failure is tried again, for about SECONDS.
+# admin_password SECRET_ID
+# Prints the password, which it creates when the secret is empty.
 admin_password() {
-  deadline=$(($(date +%s) + $2))
-  while :; do
-    if p=$(try_admin_password "$1") && [ -n "$p" ]; then
-      printf '%s' "$p"
-      return 0
-    fi
-    [ "$(date +%s)" -lt "$deadline" ] || return 1
-    sleep 5
-  done
+  v=$(fill_secret "$1" new_admin_secret) || return 1
+  password_in "$v"
 }
 
 # look_for_users
@@ -344,7 +236,7 @@ prepare_admin_password() {
   users=$(has_users)
   seconds=120
   [ "$users" != yes ] || seconds=60
-  if password=$(admin_password "$1" "$seconds"); then
+  if password=$(try_for "$seconds" admin_password "$1"); then
     write_password_file "$password"
     : >"$PASSWORD_IS_CURRENT"
     return 0
