@@ -530,13 +530,29 @@ and the bucket has no copy of Grafana's database. When the volume is lost:
 | Metrics and logs in the bucket                                 | A new server with an empty volume and the same bucket shows them again       |
 | The newest metrics and logs                                    | Lost, see [the measured losses](#what-a-lost-or-a-replaced-server-costs)     |
 | The dashboards, alert rules and datasources of this repository | Come back from the image                                                     |
-| The user `admin`, the CA and the push token                    | Come back from the secrets, so the nodes go on                               |
+| The user `admin`, the CA and the push token                    | Come back from the secrets when the same deployment gets a new volume        |
 | Other users, permissions, preferences, dashboards made by hand | Lost                                                                         |
 | Silences, and the memory of which alerts were sent             | Lost. Alerts that still fire are sent once more, also those you had silenced |
 | Credentials of datasources that somebody added                 | Lost, together with those datasources                                        |
 
 So keep a dashboard that you need as a file in the image, see
 [Dashboards and alerts](#dashboards-and-alerts).
+
+**To replace a lost volume** with OpenTofu or Terraform, make the volume and the
+instance anew. **This deletes the old volume if it still exists.** The address,
+the secrets and the bucket stay, so the nodes go on without a change:
+
+```
+tofu apply -replace=module.monitoring_server.aws_ebs_volume.data \
+  -replace='module.monitoring_server.aws_instance.server[0]'
+```
+
+The instance is in the command because it is stopped before its volume is
+detached, and nothing would start it again. CloudFormation does not notice that a
+volume is lost, so an update of the stack does not make a new one. Deploy a
+second server with the bucket of the old one there, as in
+[Move to another zone](#move-to-another-zone), in the same zone if you like. It
+has an address, a CA and a push token of its own, so every node needs its values.
 
 **The size.** 20 GiB is far more than the test needed: with 65,778 series and
 12,000 log lines a minute, Mimir, Loki and Grafana together used less than half a
