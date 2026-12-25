@@ -39,8 +39,9 @@ storage_config:
 ingester:
   # A chunk goes to the bucket when it is this old, or when its stream was
   # quiet for this long. Together with the 15 minutes of an index file the two
-  # bound what is lost with the data volume: about an hour and a half. The
-  # defaults give almost three hours.
+  # bound what is lost with the data volume: about an hour and a quarter for a
+  # stream that logs all the time (measured: up to 60 minutes), and an hour and
+  # a half for one that goes quiet. The defaults give almost three hours.
   max_chunk_age: 1h
   chunk_idle_period: 15m
   wal:
