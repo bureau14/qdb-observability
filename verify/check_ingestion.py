@@ -136,9 +136,12 @@ def push_address(url, push):
 def trust(ca_file):
     """Trusts what Alloy trusts: the certificates in the file and no others."""
     try:
-        return ssl.create_default_context(cafile=ca_file)
+        context = ssl.create_default_context(cafile=ca_file)
     except OSError as e:
         raise CannotRun(f"cannot use the CA file {ca_file}: {e}")
+    # Python 3.13 refuses private CAs without a key usage, which Alloy accepts.
+    context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    return context
 
 
 def server_of_alloy():
