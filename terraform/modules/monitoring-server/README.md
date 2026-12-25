@@ -23,46 +23,63 @@ newer. Set an upper bound for the provider in your root.
 
 ## Inputs
 
-| Name                            | Type          | Default        | Meaning                                                        |
-| ------------------------------- | ------------- | -------------- | -------------------------------------------------------------- |
-| `name`                          | `string`      | required       | Prefix of every `Name` tag. Must not change later              |
-| `ami_id`                        | `string`      | required       | The monitoring server image                                    |
-| `vpc_id`                        | `string`      | required       | Existing VPC                                                   |
-| `subnet_id`                     | `string`      | required       | Existing private subnet with a route to the AWS APIs           |
-| `private_ip`                    | `string`      | `""`           | Fixed address of the server. Empty lets AWS choose             |
-| `instance_type`                 | `string`      | `"t4g.medium"` | Must have the architecture of the image                        |
-| `instance_enabled`              | `bool`        | `true`         | `false` removes the instance and keeps everything else         |
-| `root_volume_size_gb`           | `number`      | `16`           | At least the size of the root snapshot of the image            |
-| `data_volume_size_gb`           | `number`      | `50`           | Volume for all metrics and logs                                |
-| `data_volume_iops`              | `number`      | `3000`         | From 3000 to 80000                                             |
-| `data_volume_throughput_mibps`  | `number`      | `125`          | From 125 to 2000                                               |
-| `metrics_retention_days`        | `number`      | `30`           | From 1 to 3650                                                 |
-| `logs_retention_days`           | `number`      | `30`           | From 1 to 3650                                                 |
-| `ui_ingress_cidr`               | `string`      | `""`           | IPv4 CIDR that may open Grafana                                |
-| `ui_ingress_prefix_list_id`     | `string`      | `""`           | Prefix list that may open Grafana                              |
-| `ui_ingress_security_group_id`  | `string`      | `""`           | Security group whose members may open Grafana                  |
-| `ingest_ingress_cidr`           | `string`      | `""`           | IPv4 CIDR that may push, and read, metrics and logs            |
-| `ingest_ingress_prefix_list_id` | `string`      | `""`           | Prefix list that may push, and read, metrics and logs          |
-| `kms_key_arn`                   | `string`      | `""`           | Customer managed key for both volumes and the secret           |
-| `permissions_boundary_arn`      | `string`      | `""`           | Permissions boundary of the instance role                      |
-| `alert_sns_topic_arn`           | `string`      | `""`           | Standard SNS topic for alerts                                  |
-| `tags`                          | `map(string)` | `{}`           | Tags for every resource that can carry them. `Name` is ignored |
+| Name                            | Type          | Default        | Meaning                                                                                                                  |
+| ------------------------------- | ------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `name`                          | `string`      | required       | Prefix of every `Name` tag. Must not change later                                                                        |
+| `ami_id`                        | `string`      | required       | The monitoring server image                                                                                              |
+| `vpc_id`                        | `string`      | required       | Existing VPC                                                                                                             |
+| `subnet_id`                     | `string`      | required       | Existing private subnet with a route to the AWS APIs                                                                     |
+| `private_ip`                    | `string`      | `""`           | Fixed address of the server. Empty lets AWS choose                                                                       |
+| `dns_name`                      | `string`      | `""`           | Name for the server in every URL and in the certificate. You make the DNS record. Set it before the first cluster pushes |
+| `instance_type`                 | `string`      | `"t4g.medium"` | Must have the architecture of the image                                                                                  |
+| `instance_enabled`              | `bool`        | `true`         | `false` removes the instance and keeps everything else                                                                   |
+| `root_volume_size_gb`           | `number`      | `16`           | At least the size of the root snapshot of the image                                                                      |
+| `data_volume_size_gb`           | `number`      | `50`           | Volume for all metrics and logs                                                                                          |
+| `data_volume_iops`              | `number`      | `3000`         | From 3000 to 80000                                                                                                       |
+| `data_volume_throughput_mibps`  | `number`      | `125`          | From 125 to 2000                                                                                                         |
+| `metrics_retention_days`        | `number`      | `30`           | From 1 to 3650                                                                                                           |
+| `logs_retention_days`           | `number`      | `30`           | From 1 to 3650                                                                                                           |
+| `ui_ingress_cidr`               | `string`      | `""`           | IPv4 CIDR that may open Grafana                                                                                          |
+| `ui_ingress_prefix_list_id`     | `string`      | `""`           | Prefix list that may open Grafana                                                                                        |
+| `ui_ingress_security_group_id`  | `string`      | `""`           | Security group whose members may open Grafana                                                                            |
+| `ingest_ingress_cidr`           | `string`      | `""`           | IPv4 CIDR that may reach the push port                                                                                   |
+| `ingest_ingress_prefix_list_id` | `string`      | `""`           | Prefix list that may reach the push port                                                                                 |
+| `kms_key_arn`                   | `string`      | `""`           | Customer managed key for both volumes and the secrets                                                                    |
+| `permissions_boundary_arn`      | `string`      | `""`           | Permissions boundary of the instance role                                                                                |
+| `alert_sns_topic_arn`           | `string`      | `""`           | Standard SNS topic for alerts                                                                                            |
+| `tags`                          | `map(string)` | `{}`           | Tags for every resource that can carry them. `Name` is ignored                                                           |
 
 The five ingress settings must be known at plan time, because they decide
 which rules exist. Create a prefix list or a security group that you pass in
 an earlier apply.
 
+## Access
+
+People open Grafana on port 443, from the sources that a `ui_ingress` setting
+names. Nodes push on port 8443. A node that pushes needs the group
+`ingest_client_security_group_id`, the policy `push_policy_arn` on its role,
+and `push_secret_arn` in its settings.
+
+The server signs its certificate with a CA of its own, which browsers do not
+know. The README of the repository shows how to
+[trust it or replace it](../../../README.md#trust-the-certificate-of-the-server).
+No value of a secret is in the state: the module creates the three secrets
+empty, and the server fills them at its first boot.
+
 ## Outputs
 
-| Name                              | Meaning                                    |
-| --------------------------------- | ------------------------------------------ |
-| `instance_id`                     | The instance, null while it is disabled    |
-| `private_ip`                      | The address that nodes push to             |
-| `grafana_url`                     | Where Grafana answers                      |
-| `remote_write_url`                | Where Prometheus takes metrics             |
-| `loki_push_url`                   | Where Loki takes logs                      |
-| `security_group_id`               | The group of the server                    |
-| `ingest_client_security_group_id` | The group whose members may push           |
-| `admin_secret_arn`                | The secret with the Grafana admin password |
-| `data_volume_id`                  | The volume with all metrics and logs       |
-| `iam_role_name`                   | The role of the instance                   |
+| Name                              | Meaning                                                       |
+| --------------------------------- | ------------------------------------------------------------- |
+| `instance_id`                     | The instance, null while it is disabled                       |
+| `private_ip`                      | The address of the server                                     |
+| `grafana_url`                     | Where Grafana answers                                         |
+| `remote_write_url`                | Where nodes push metrics                                      |
+| `loki_push_url`                   | Where nodes push logs                                         |
+| `security_group_id`               | The group of the server                                       |
+| `ingest_client_security_group_id` | The group whose members reach the push port                   |
+| `admin_secret_arn`                | The secret with the Grafana admin password                    |
+| `tls_secret_arn`                  | The secret with the server's own CA, or with your certificate |
+| `push_secret_arn`                 | The secret with the push token and the CA certificate         |
+| `push_policy_arn`                 | The policy that lets a node read that secret                  |
+| `data_volume_id`                  | The volume with all metrics and logs                          |
+| `iam_role_name`                   | The role of the instance                                      |

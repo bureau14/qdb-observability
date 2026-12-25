@@ -12,13 +12,13 @@ This is a prototype. It runs on Debian 13 and has been tested with QuasarDB
 ```
  QuasarDB node (any number)                     monitoring server (one)
 +----------------------------------+           +---------------------------+
-| qdbd                             |           | Prometheus  :9090         |
-|  ^ C API, this node only         |  metrics  |   remote-write receiver   |
-| qdb-stats-collector :9471        | --------> |                           |
-|  ^ scrape                        |           | Loki        :3100         |
-| Grafana Alloy                    |   logs    |                           |
-|   host metrics, log files,       | --------> | Grafana     :3000         |
-|   qdb_rest /metrics              |           |   dashboards, alerts      |
+| qdbd                             |           | nginx                     |
+|  ^ C API, this node only         |  metrics  |   :8443 pushes            |
+| qdb-stats-collector :9471        |  and logs |     -> Prometheus, Loki   |
+|  ^ scrape                        | --------> |                           |
+| Grafana Alloy                    |   https,  |   :443 people             |
+|   host metrics, log files,       |   token   |     -> Grafana            |
+|   qdb_rest /metrics              |           |        dashboards, alerts |
 +----------------------------------+           +------------+--------------+
                                                             | alerts
                                                             v
@@ -27,6 +27,11 @@ This is a prototype. It runs on Debian 13 and has been tested with QuasarDB
 
 Every node pushes. The server knows no node, opens no connection to a node
 and holds no QuasarDB credential.
+
+On the server only nginx can be reached from outside. It ends TLS on both
+ports. A push needs a token and can do nothing but push; Grafana has its own
+sign-in. The server makes the token and a certificate by itself and hands the
+nodes what they need through a secret.
 
 ## What is in this repository
 
@@ -93,16 +98,17 @@ named `QuasarDB-Monitoring-Server-<YYYYMMDDhhmmss>`; its id is printed at
 the end and written to `packer-manifest.json`.
 
 The image holds Grafana, Prometheus (the long-term support release), Loki
-and Grafana Alloy at the versions set in `monitoring-server.pkr.hcl`,
-together with the datasources, dashboards and alert rules under `files/`.
+and Grafana Alloy at the versions set in `monitoring-server.pkr.hcl`, and the
+nginx of Debian, together with the datasources, dashboards and alert rules under `files/`.
 `-var architecture=amd64` builds for x86. Only arm64 has been tested.
 
 ## Deploy the server
 
 Both ways create the same resources from the same image: the instance, a
 network interface that keeps the server's address, an encrypted data volume,
-two security groups, an instance role and an empty secret for the Grafana
-admin password.
+two security groups, an instance role, a policy for the roles of the nodes,
+and three empty secrets, which the server fills at its first boot: the
+Grafana admin password, the server's own CA, and what a node needs to push.
 
 Both tools report success when the resources exist, not when the server
 works, see "Check that the server is ready". On a new instance Grafana takes
@@ -137,13 +143,17 @@ output "admin_secret_arn" {
   value = module.monitoring_server.admin_secret_arn
 }
 
+output "push_secret_arn" {
+  value = module.monitoring_server.push_secret_arn
+}
+
 output "instance_id" {
   value = module.monitoring_server.instance_id
 }
 ```
 
 A root shows only the outputs that it declares itself, and the commands
-below read these two. The example root declares all of them.
+below read these three. The example root declares all of them.
 [The module's README](terraform/modules/monitoring-server/README.md) lists
 its inputs and outputs.
 
@@ -193,48 +203,60 @@ The AWS CLI reads a parameter list as JSON only, hence the conversion with
 
 ### Settings
 
-| Terraform variable              | CloudFormation parameter          | Default      | Meaning                                                       |
-| ------------------------------- | --------------------------------- | ------------ | ------------------------------------------------------------- |
-| `name`                          | the stack name                    | required     | Prefix of every `Name` tag                                    |
-| `ami_id`                        | `ServerAmiId`                     | required     | The image built above                                         |
-| `vpc_id`                        | `ServerVpcId`                     | required     | Existing VPC                                                  |
-| `subnet_id`                     | `ServerSubnetId`                  | required     | Existing private subnet                                       |
-| (taken from the subnet)         | `ServerAvailabilityZone`          | required     | Zone of the subnet. CloudFormation cannot look it up          |
-| `instance_type`                 | `ServerInstanceType`              | `t4g.medium` |                                                               |
-| `private_ip`                    | `ServerPrivateIp`                 | chosen       | Fixed address of the server                                   |
-| `root_volume_size_gb`           | `ServerRootVolumeSizeGb`          | 16           |                                                               |
-| `data_volume_size_gb`           | `ServerDataVolumeSizeGb`          | 50           | Holds all metrics and logs                                    |
-| `data_volume_iops`              | `ServerDataVolumeIops`            | 3000         | From 3000 to 80000, at most 500 per GiB                       |
-| `data_volume_throughput_mibps`  | `ServerDataVolumeThroughputMibps` | 125          | From 125 to 2000, at most 0.25 per IOPS                       |
-| `metrics_retention_days`        | `ServerMetricsRetentionDays`      | 30           | From 1 to 3650                                                |
-| `logs_retention_days`           | `ServerLogsRetentionDays`         | 30           | From 1 to 3650                                                |
-| `ui_ingress_cidr`               | `ServerUiIngressCidr`             | none         | Who may open Grafana (port 3000)                              |
-| `ui_ingress_prefix_list_id`     | `ServerUiIngressPrefixListId`     | none         | The same, as a prefix list                                    |
-| `ui_ingress_security_group_id`  | `ServerUiIngressSecurityGroupId`  | none         | The same, as a security group                                 |
-| `ingest_ingress_cidr`           | `ServerIngestIngressCidr`         | none         | Who may push, besides the members of the ingest clients group |
-| `ingest_ingress_prefix_list_id` | `ServerIngestIngressPrefixListId` | none         | The same, as a prefix list                                    |
-| `kms_key_arn`                   | `ServerKmsKeyArn`                 | none         | Customer managed key for both volumes and the secret          |
-| `permissions_boundary_arn`      | `ServerPermissionsBoundaryArn`    | none         | Permissions boundary of the instance role                     |
-| `alert_sns_topic_arn`           | `ServerAlertSnsTopicArn`          | none         | Existing standard SNS topic for alerts                        |
-| `instance_enabled`              | `ServerInstanceEnabled`           | true         | See "Replace the image"                                       |
-| `tags`                          | `--tags` of the deploy command    | none         | Tags for every resource that can carry them                   |
+| Terraform variable              | CloudFormation parameter          | Default      | Meaning                                                                             |
+| ------------------------------- | --------------------------------- | ------------ | ----------------------------------------------------------------------------------- |
+| `name`                          | the stack name                    | required     | Prefix of every `Name` tag                                                          |
+| `ami_id`                        | `ServerAmiId`                     | required     | The image built above                                                               |
+| `vpc_id`                        | `ServerVpcId`                     | required     | Existing VPC                                                                        |
+| `subnet_id`                     | `ServerSubnetId`                  | required     | Existing private subnet                                                             |
+| (taken from the subnet)         | `ServerAvailabilityZone`          | required     | Zone of the subnet. CloudFormation cannot look it up                                |
+| `instance_type`                 | `ServerInstanceType`              | `t4g.medium` |                                                                                     |
+| `private_ip`                    | `ServerPrivateIp`                 | chosen       | Fixed address of the server                                                         |
+| `dns_name`                      | `ServerDnsName`                   | none         | Name to use in place of the address, see below                                      |
+| `root_volume_size_gb`           | `ServerRootVolumeSizeGb`          | 16           |                                                                                     |
+| `data_volume_size_gb`           | `ServerDataVolumeSizeGb`          | 50           | Holds all metrics and logs                                                          |
+| `data_volume_iops`              | `ServerDataVolumeIops`            | 3000         | From 3000 to 80000, at most 500 per GiB                                             |
+| `data_volume_throughput_mibps`  | `ServerDataVolumeThroughputMibps` | 125          | From 125 to 2000, at most 0.25 per IOPS                                             |
+| `metrics_retention_days`        | `ServerMetricsRetentionDays`      | 30           | From 1 to 3650                                                                      |
+| `logs_retention_days`           | `ServerLogsRetentionDays`         | 30           | From 1 to 3650                                                                      |
+| `ui_ingress_cidr`               | `ServerUiIngressCidr`             | none         | Who may open Grafana (port 443)                                                     |
+| `ui_ingress_prefix_list_id`     | `ServerUiIngressPrefixListId`     | none         | The same, as a prefix list                                                          |
+| `ui_ingress_security_group_id`  | `ServerUiIngressSecurityGroupId`  | none         | The same, as a security group                                                       |
+| `ingest_ingress_cidr`           | `ServerIngestIngressCidr`         | none         | Who may reach the push port (8443), besides the members of the ingest clients group |
+| `ingest_ingress_prefix_list_id` | `ServerIngestIngressPrefixListId` | none         | The same, as a prefix list                                                          |
+| `kms_key_arn`                   | `ServerKmsKeyArn`                 | none         | Customer managed key for both volumes and the secrets                               |
+| `permissions_boundary_arn`      | `ServerPermissionsBoundaryArn`    | none         | Permissions boundary of the instance role                                           |
+| `alert_sns_topic_arn`           | `ServerAlertSnsTopicArn`          | none         | Existing standard SNS topic for alerts                                              |
+| `instance_enabled`              | `ServerInstanceEnabled`           | true         | See "Replace the image"                                                             |
+| `tags`                          | `--tags` of the deploy command    | none         | Tags for every resource that can carry them                                         |
 
 The example root also takes `region`. The module has no such variable: it
 uses the provider of its caller. CloudFormation deploys to the region of
 the AWS CLI.
 
 By default no address range is admitted to any port: only members of the
-ingest clients group can reach the server, on the two ingestion ports.
-Without one of the three `ui_ingress` settings nobody can open Grafana. The
-settings add up, so every source that is set is admitted. Name the narrowest
-one that works, and never `0.0.0.0/0`: there is no TLS.
+ingest clients group can reach the server, on the push port. Without one of
+the three `ui_ingress` settings nobody can open Grafana. The settings add up,
+so every source that is set is admitted. Name the narrowest one that works,
+and never `0.0.0.0/0`: the server is meant for a private network.
 
-Whoever may push, as a member of that group or through an `ingest_ingress`
-setting, reaches the whole HTTP interface of Prometheus and Loki on ports
-9090 and 3100. Such a client can write metrics and logs, can read all that
-are stored, and can call the operational endpoints of Loki, which flush it
-or shut its ingester down. It cannot delete logs: the image disables the
-delete API of Loki.
+The server listens on two ports, both with TLS:
+
+| Port | For                                                                | What is needed               |
+| ---- | ------------------------------------------------------------------ | ---------------------------- |
+| 443  | People: Grafana                                                    | A user of Grafana            |
+| 8443 | Nodes: `/api/v1/push` for metrics and `/loki/api/v1/push` for logs | The token of the push secret |
+
+A node with the token can push and nothing else: it cannot read what is
+stored, and reaches no other part of Prometheus or Loki. A push without a
+valid token is answered with status 503. That stands for "refused" here and
+is on purpose, see [Transport](#transport-nodes-push).
+
+With `dns_name` people and nodes use a name in place of the address. It is in
+every URL and in the certificate. The record in your DNS is yours to make,
+and must lead to the output `private_ip`. A certificate of your own needs a
+name. Decide before the first cluster pushes, because a node keeps the URL
+that it was deployed with.
 
 The server itself opens connections on TCP port 443 only. The DNS and time
 services of the VPC work without a rule. A VPC whose DHCP options name DNS
@@ -243,9 +265,10 @@ servers of its own needs one more egress rule for them.
 The SNS topic must be a standard topic. A FIFO topic is refused, because it
 would drop a recovery that follows its alert within five minutes.
 
-With `kms_key_arn` the key policy must allow the instance role, for the
-secret, and whoever deploys, for the volumes, to use the key. Decide before
-the first deployment: the data volume cannot change its key later.
+With `kms_key_arn` the key policy must allow the instance role and the roles
+of the nodes, for the secrets, and whoever deploys, for the volumes, to use
+the key. Decide before the first deployment: the data volume cannot change
+its key later.
 
 `tags` and `--tags` reach every resource that can carry them. The `Name` tag
 is set for you, and one of your own is ignored. AWS allows 50 tags on a
@@ -254,18 +277,21 @@ the resources can read the tags, so never put a secret in one.
 
 Both have the same outputs:
 
-| OpenTofu or Terraform             | CloudFormation                | Meaning                                    |
-| --------------------------------- | ----------------------------- | ------------------------------------------ |
-| `instance_id`                     | `InstanceId`                  | The instance, for Session Manager          |
-| `private_ip`                      | `PrivateIp`                   | The address that nodes push to             |
-| `grafana_url`                     | `GrafanaUrl`                  | Where Grafana answers                      |
-| `remote_write_url`                | `RemoteWriteUrl`              | Where Prometheus takes metrics             |
-| `loki_push_url`                   | `LokiPushUrl`                 | Where Loki takes logs                      |
-| `security_group_id`               | `SecurityGroupId`             | The group of the server                    |
-| `ingest_client_security_group_id` | `IngestClientSecurityGroupId` | The group whose members may push           |
-| `admin_secret_arn`                | `AdminSecretArn`              | The secret with the Grafana admin password |
-| `data_volume_id`                  | `DataVolumeId`                | The volume with all metrics and logs       |
-| `iam_role_name`                   | `IamRoleName`                 | The role of the instance                   |
+| OpenTofu or Terraform             | CloudFormation                | Meaning                                                       |
+| --------------------------------- | ----------------------------- | ------------------------------------------------------------- |
+| `instance_id`                     | `InstanceId`                  | The instance, for Session Manager                             |
+| `private_ip`                      | `PrivateIp`                   | The address of the server                                     |
+| `grafana_url`                     | `GrafanaUrl`                  | Where Grafana answers                                         |
+| `remote_write_url`                | `RemoteWriteUrl`              | Where nodes push metrics                                      |
+| `loki_push_url`                   | `LokiPushUrl`                 | Where nodes push logs                                         |
+| `security_group_id`               | `SecurityGroupId`             | The group of the server                                       |
+| `ingest_client_security_group_id` | `IngestClientSecurityGroupId` | The group whose members reach the push port                   |
+| `admin_secret_arn`                | `AdminSecretArn`              | The secret with the Grafana admin password                    |
+| `tls_secret_arn`                  | `TlsSecretArn`                | The secret with the server's own CA, or with your certificate |
+| `push_secret_arn`                 | `PushSecretArn`               | The secret with the push token and the CA certificate         |
+| `push_policy_arn`                 | `PushPolicyArn`               | The policy that lets a node read that secret                  |
+| `data_volume_id`                  | `DataVolumeId`                | The volume with all metrics and logs                          |
+| `iam_role_name`                   | `IamRoleName`                 | The role of the instance                                      |
 
 Read one with `tofu output -raw <name>`, or with
 
@@ -277,12 +303,85 @@ aws cloudformation describe-stacks --stack-name qdb-monitoring --output text \
 `instance_id` is null, and `InstanceId` absent, while the instance is
 disabled.
 
-### Check that the server is ready
+### Trust the certificate of the server
 
-From a machine that may open Grafana:
+The server makes a CA of its own at the first boot and signs its certificate
+with it. The nodes take the CA from the push secret. A browser and `curl` do
+not know it. This writes its certificate, which is no secret, to `ca.crt`:
 
 ```
-curl --fail http://<address>:3000/api/health
+# OpenTofu or Terraform
+push_secret="$(tofu output -raw push_secret_arn)"
+
+# CloudFormation
+push_secret="$(aws cloudformation describe-stacks \
+  --stack-name qdb-monitoring --output text \
+  --query 'Stacks[0].Outputs[?OutputKey==`PushSecretArn`].OutputValue')"
+
+aws secretsmanager get-secret-value --query SecretString --output text \
+  --secret-id "$push_secret" |
+  python3 -c 'import json, sys; sys.stdout.write(json.load(sys.stdin)["ca"])' \
+  > ca.crt
+```
+
+The secret has its value a minute or two after the start of the server. It
+holds the push token as well, so read the CA once and hand out `ca.crt`, and
+not the right to read the secret.
+
+For the browser there are three ways:
+
+- **Go on past the warning.** The connection is encrypted, but the browser
+  cannot tell this server from one that pretends to be it.
+- **Import `ca.crt`** as a trusted authority. Know what that means: whoever
+  gets the key of this CA can pretend to be any site to that browser. The key
+  is in the TLS secret, which only the instance role and the administrators of
+  the account can read.
+- **Give the server a certificate** that the browsers trust already.
+
+For the last one, set `dns_name` to the name in the certificate and apply.
+Then write the certificate into the TLS secret, from a file with a name that
+git ignores:
+
+```
+aws secretsmanager put-secret-value --secret-id <TLS secret ARN> \
+  --secret-string file://tls.local.json
+```
+
+The value is a JSON object of texts in PEM form, with a line break written as
+`\n`:
+
+```json
+{
+  "certificate": "<the certificate, then those between it and its CA>",
+  "private_key": "<its key, without a passphrase>",
+  "ca_certificate": "<the CA, only when it is a private one>"
+}
+```
+
+Delete the file, and run `sudo systemctl start qdb-observability-tls` on the
+server or wait for the next day. The server looks at the secret at every boot
+and once a day, so a renewed certificate needs the same two steps and no
+restart. A certificate that does not fit its key is refused and the old one
+stays. One that has expired, that covers neither the name nor the address, or
+that its `ca_certificate` did not sign is used, with a warning in the journal:
+
+```
+journalctl -b -u qdb-observability-tls -u nginx
+```
+
+The nodes learn of another CA through the push secret, within 20 minutes.
+Until then they refuse the new certificate, hold their data back and send it
+afterwards. Before you do this with clusters connected, make sure that all of
+them push to the name and not to the address, which your certificate does not
+cover.
+
+### Check that the server is ready
+
+From a machine that may open Grafana, with the `ca.crt` of above. Leave
+`--cacert` out when the server has a certificate of a public CA:
+
+```
+curl --fail --cacert ca.crt https://<address>/api/health
 ```
 
 The scripts in `verify/` check the rest: data sources, dashboards, alert
@@ -294,9 +393,9 @@ systemctl --failed
 journalctl -b -u 'qdb-observability-*'
 ```
 
-Two causes are likely. Without a route to Secrets Manager, Grafana waits for
-its password and says so in the journal, while Prometheus and Loki run.
-Without a data volume within ten minutes of the start, none of the three
+Two causes are likely. Without a route to Secrets Manager, nginx waits for its
+certificate and Grafana for its password, so no port answers. Both say so in
+the journal, and Prometheus and Loki run. Without a data volume within ten minutes of the start, none of the three
 runs, and the instance needs a restart once the volume is attached. When
 Session Manager cannot reach the instance either, look at the route from the
 subnet to the AWS APIs first.
@@ -343,10 +442,11 @@ The instance role can read the current value of the secret, not an earlier
 one, and can write a new value. Only the first boot writes. The permission
 stays afterwards, because neither tool can tell when that has happened. To
 take it away, deny it in a policy on the secret itself, which neither tool
-manages and a later deployment therefore leaves alone:
+manages and a later deployment therefore leaves alone. The same works for
+the TLS secret and the push secret:
 
 ```
-aws secretsmanager put-resource-policy --secret-id <admin secret ARN> \
+aws secretsmanager put-resource-policy --secret-id <secret ARN> \
   --resource-policy '{
     "Version": "2012-10-17",
     "Statement": [{
@@ -358,8 +458,11 @@ aws secretsmanager put-resource-policy --secret-id <admin secret ARN> \
   }'
 ```
 
-Do this only when the secret holds a password: until then Grafana waits.
-`aws secretsmanager delete-resource-policy` takes the denial away again.
+Do this only when the secret has a value: until then Grafana or nginx waits.
+`aws secretsmanager delete-resource-policy` takes the denial away again. The
+push secret needs that before you give the server a certificate of another CA:
+the server has to write the CA there, and keeps the old certificate until it
+can.
 
 ### Change a setting
 
@@ -381,14 +484,20 @@ What a change does depends on the setting:
   CloudFormation replaces the instance, see "Replace the image". It cannot
   shrink.
 - **The address** (`private_ip`): the instance is replaced, see "Replace the
-  image". With a new address every node needs its new `QDB_OBS_SERVER`.
+  image". With a new address every node needs its new `QDB_OBS_SERVER`, or,
+  with a `dns_name`, your DNS record its new address.
+- **The DNS name** (`dns_name`): a stop and a start. The server's own
+  certificate then covers the address and the new name, so nodes that push to
+  the address go on. Nodes that push to an earlier name hold their data back
+  until they have the new one as `QDB_OBS_SERVER`.
 - **The permissions boundary**: the role changes in place.
 - **The KMS key** and **the availability zone** cannot change, see "Move to
   another zone".
 - **The name** must stay as it is. A new `name` in OpenTofu or Terraform
-  replaces the security groups, the role and the secret. The old ingest
-  clients group cannot be deleted while nodes carry it, and nodes that carry
-  only the old group can no longer push. A new stack name in CloudFormation
+  replaces the security groups, the role, the push policy and the secrets.
+  The old ingest clients group cannot be deleted while nodes carry it, and
+  nodes that know only the old group and the old push secret can no longer
+  push. A new stack name in CloudFormation
   creates a second, separate deployment.
 
 None of these changes deletes the data volume. A shorter retention does
@@ -424,8 +533,8 @@ plan time. CloudFormation supports neither change: the update fails and the
 stack is rolled back. Do not count on a snapshot from it.
 
 Deploy a second server under another name in the new zone instead, attach
-its ingest clients group to the nodes and point their `QDB_OBS_SERVER` at
-it. Keep the old server until nobody needs its data any more, then remove
+its ingest clients group to the nodes and its push policy to their roles, and
+give them its `QDB_OBS_SERVER` and `QDB_OBS_PUSH_SECRET_ID`. Keep the old server until nobody needs its data any more, then remove
 it. There is no ready procedure that carries the old data over.
 
 ### Get a shell
@@ -448,12 +557,12 @@ permissions that it does not have.
 
 ### Protect the data
 
-Nothing protects the data volume and the secret by default, so that a
+Nothing protects the data volume and the secrets by default, so that a
 removal leaves nothing behind. For a server whose data matters, add
 protection that a removal must first take away.
 
 For CloudFormation, a stack policy refuses updates that replace or delete
-the two, and termination protection refuses the deletion of the stack:
+them, and termination protection refuses the deletion of the stack:
 
 ```
 aws cloudformation set-stack-policy --stack-name qdb-monitoring \
@@ -478,9 +587,21 @@ resource "aws_secretsmanager_secret" "grafana_admin" {
     prevent_destroy = true
   }
 }
+
+resource "aws_secretsmanager_secret" "tls" {
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_secretsmanager_secret" "push" {
+  lifecycle {
+    prevent_destroy = true
+  }
+}
 ```
 
-Every plan that would delete one of the two then fails. To remove the
+Every plan that would delete one of them then fails. To remove the
 server, delete the file first.
 
 ### Remove
@@ -490,9 +611,9 @@ tofu destroy
 aws cloudformation delete-stack --stack-name qdb-monitoring
 ```
 
-Either one deletes the data volume with all metrics and logs, and the
-secret. Detach the ingest clients security group from every node first:
-EC2 does not delete a group that is in use. The image and its snapshot
+Either one deletes the data volume with all metrics and logs, and the three
+secrets. Detach the ingest clients security group from every node and the push
+policy from every role first: AWS deletes neither while it is in use. The image and its snapshot
 stay until they are removed:
 
 ```
@@ -554,8 +675,14 @@ host, as `/etc/apt/sources.list.d/grafana.list`.
 
 ### At deployment
 
-Write `/etc/qdb-observability/node.env`, for example with cloud-init, and
-attach the ingest clients security group of the server to the node:
+A node needs three things of the server's deployment:
+
+1. The network: attach the group `ingest_client_security_group_id` to the
+   node. The group opens port 8443 on the server and has no egress rule, so a
+   group of the node itself must allow the way out.
+2. The permission: attach the policy `push_policy_arn` to the node's role.
+3. The values: write `/etc/qdb-observability/node.env`, for example with
+   cloud-init. `QDB_OBS_PUSH_SECRET_ID` is the output `push_secret_arn`:
 
 ```yaml
 #cloud-config
@@ -563,37 +690,38 @@ write_files:
   - path: /etc/qdb-observability/node.env
     content: |
       QDB_OBS_SERVER=10.0.0.10
+      QDB_OBS_PUSH_SECRET_ID=arn:aws:secretsmanager:...
       QDB_OBS_CLUSTER=production
       QDB_OBS_USER_SECURITY_SECRET_ID=arn:aws:secretsmanager:...
 ```
 
-| Setting                           | Default                                      | Meaning                                                                                                                                               |
-| --------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `QDB_OBS_SERVER`                  | required, unless both URLs below are set     | Address of the monitoring server                                                                                                                      |
-| `QDB_OBS_PUSH_SECRET_ID`          | none                                         | Secrets Manager secret with a token and a CA for the pushes, see "The push credential". The monitoring server of this repository does not ask for one |
-| `QDB_OBS_CLUSTER`                 | `quasardb`                                   | Value of the `cluster` label                                                                                                                          |
-| `QDB_OBS_HOST`                    | the hostname                                 | Value of the `instance` label of metrics and the `host` label of logs. Unique in the cluster: two hosts with one name mix their data                  |
-| `QDB_OBS_QDBD`                    | `auto`                                       | Collect from `qdbd`: `true`, `false`, or `auto` when `/usr/bin/qdbd` exists                                                                           |
-| `QDB_OBS_REST`                    | `auto`                                       | Collect from `qdb_rest`, likewise                                                                                                                     |
-| `QDB_OBS_USER_SECURITY_SECRET_ID` | none                                         | Secrets Manager secret that holds the monitoring user's security file                                                                                 |
-| `QDB_OBS_USER_SECURITY_FILE`      | `/etc/qdb-observability/monitoring-user.key` | The same as a file on the node, used when no secret is set. When it is set, the file must exist                                                       |
-| `QDB_OBS_CLUSTER_PUBLIC_KEY_FILE` | `/usr/share/qdb/cluster_public.key`          | Public key of a secured cluster                                                                                                                       |
-| `QDB_OBS_NODE_URI`                | `auto`                                       | Address of the local node, one only; `auto` reads it from `qdbd.conf`, where it can be an address, an interface or a hostname                         |
-| `QDB_OBS_WRITE_PROBE`             | `false`                                      | Also write and remove one entry per scrape in the node's local storage and report `qdb_node_writable`. It does not test a write to the cluster        |
+| Setting                           | Default                                      | Meaning                                                                                                                                                  |
+| --------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `QDB_OBS_SERVER`                  | required, unless both URLs below are set     | The server's `private_ip`, or its `dns_name` when it has one                                                                                             |
+| `QDB_OBS_PUSH_SECRET_ID`          | none                                         | The server's `push_secret_arn`: the secret with the token and the CA for the pushes, see "The push credential". Without it the server refuses every push |
+| `QDB_OBS_CLUSTER`                 | `quasardb`                                   | Value of the `cluster` label                                                                                                                             |
+| `QDB_OBS_HOST`                    | the hostname                                 | Value of the `instance` label of metrics and the `host` label of logs. Unique in the cluster: two hosts with one name mix their data                     |
+| `QDB_OBS_QDBD`                    | `auto`                                       | Collect from `qdbd`: `true`, `false`, or `auto` when `/usr/bin/qdbd` exists                                                                              |
+| `QDB_OBS_REST`                    | `auto`                                       | Collect from `qdb_rest`, likewise                                                                                                                        |
+| `QDB_OBS_USER_SECURITY_SECRET_ID` | none                                         | Secrets Manager secret that holds the monitoring user's security file                                                                                    |
+| `QDB_OBS_USER_SECURITY_FILE`      | `/etc/qdb-observability/monitoring-user.key` | The same as a file on the node, used when no secret is set. When it is set, the file must exist                                                          |
+| `QDB_OBS_CLUSTER_PUBLIC_KEY_FILE` | `/usr/share/qdb/cluster_public.key`          | Public key of a secured cluster                                                                                                                          |
+| `QDB_OBS_NODE_URI`                | `auto`                                       | Address of the local node, one only; `auto` reads it from `qdbd.conf`, where it can be an address, an interface or a hostname                            |
+| `QDB_OBS_WRITE_PROBE`             | `false`                                      | Also write and remove one entry per scrape in the node's local storage and report `qdb_node_writable`. It does not test a write to the cluster           |
 
 For other paths and ports:
 
-| Setting                        | Default                                 | Meaning                                |
-| ------------------------------ | --------------------------------------- | -------------------------------------- |
-| `QDB_OBS_REMOTE_WRITE_URL`     | `http://<server>:9090/api/v1/write`     | Where metrics go                       |
-| `QDB_OBS_LOKI_URL`             | `http://<server>:3100/loki/api/v1/push` | Where logs go                          |
-| `QDB_OBS_QDBD_CONFIG`          | `/etc/qdb/qdbd.conf`                    | Read for `QDB_OBS_NODE_URI=auto`       |
-| `QDB_OBS_QDBD_LOG_DIR`         | `/var/log/qdb`                          | Directory of the `qdbd` log files      |
-| `QDB_OBS_ROCKSDB_LOG`          | `/var/log/qdb/rocksdb/LOG`              | The RocksDB log                        |
-| `QDB_OBS_REST_LOG`             | `/var/log/qdb/qdb_rest.log`             | The `qdb_rest` log file                |
-| `QDB_OBS_REST_METRICS_ADDRESS` | `127.0.0.1:40443`                       | Where `qdb_rest` serves `/metrics`     |
-| `QDB_OBS_REST_METRICS_SCHEME`  | `https`                                 | `http` for a `qdb_rest` without TLS    |
-| `QDB_OBS_COLLECTOR_ADDRESS`    | `127.0.0.1:9471`                        | Where the statistics collector listens |
+| Setting                        | Default                                  | Meaning                                |
+| ------------------------------ | ---------------------------------------- | -------------------------------------- |
+| `QDB_OBS_REMOTE_WRITE_URL`     | `https://<server>:8443/api/v1/push`      | Where metrics go                       |
+| `QDB_OBS_LOKI_URL`             | `https://<server>:8443/loki/api/v1/push` | Where logs go                          |
+| `QDB_OBS_QDBD_CONFIG`          | `/etc/qdb/qdbd.conf`                     | Read for `QDB_OBS_NODE_URI=auto`       |
+| `QDB_OBS_QDBD_LOG_DIR`         | `/var/log/qdb`                           | Directory of the `qdbd` log files      |
+| `QDB_OBS_ROCKSDB_LOG`          | `/var/log/qdb/rocksdb/LOG`               | The RocksDB log                        |
+| `QDB_OBS_REST_LOG`             | `/var/log/qdb/qdb_rest.log`              | The `qdb_rest` log file                |
+| `QDB_OBS_REST_METRICS_ADDRESS` | `127.0.0.1:40443`                        | Where `qdb_rest` serves `/metrics`     |
+| `QDB_OBS_REST_METRICS_SCHEME`  | `https`                                  | `http` for a `qdb_rest` without TLS    |
+| `QDB_OBS_COLLECTOR_ADDRESS`    | `127.0.0.1:9471`                         | Where the statistics collector listens |
 
 The collector has no authentication, so leave `QDB_OBS_COLLECTOR_ADDRESS` on
 the loopback interface. The certificate at `QDB_OBS_REST_METRICS_ADDRESS` is
@@ -624,10 +752,11 @@ curl -s http://127.0.0.1:9471/metrics | grep -E '^qdb_(up|collector)'
 
 ### The push credential
 
-This is for a server that asks for a token or whose certificate comes from a
-CA of its own. The monitoring server of this repository does neither: it
-takes plain HTTP, and a token that a node sends is ignored. Leave
-`QDB_OBS_PUSH_SECRET_ID` out for it.
+The server fills its push secret at the first boot: a token that is the same
+for all nodes, and the certificate of its CA. A node needs only the ARN of the
+secret and the policy `push_policy_arn` on its role. The rest of this section
+is for those who want to know more, or who use the node component with another
+server.
 
 The secret holds a JSON object with two texts:
 
@@ -641,11 +770,11 @@ missing or is neither certificates nor an empty text.
 Alloy sends the token as `Authorization: Bearer <token>` with every push of
 metrics and logs, and accepts only a server certificate that one of the
 certificates in `ca` vouches for. An empty `ca` stands for the public CAs that
-Debian trusts. Set both URLs to `https://` addresses together with this
-setting: over `http://` the token travels in clear text.
+Debian trusts. When you set the two URLs yourself, use `https://` addresses:
+over `http://` the token travels in clear text.
 
-The node's role needs `secretsmanager:GetSecretValue` on the secret, and
-`kms:Decrypt` when a customer managed KMS key encrypts it.
+The policy allows `secretsmanager:GetSecretValue` on the current value of the
+secret, and `kms:Decrypt` when a customer managed KMS key encrypts it.
 
 The secret is read before every start of Alloy and every 15 minutes, into the
 files `token` and `ca.crt` in `/var/lib/qdb-observability/push`, which only
@@ -670,6 +799,11 @@ Both cases are in the journal:
 ```sh
 sudo journalctl -b -u alloy -u qdb-observability-push-credential
 ```
+
+A node whose token the server does not accept gets the status 503 on every
+push. Alloy logs that, holds the data back and tries again. The server names
+the address of such a node in the journal of nginx, with `may_push=0`:
+`journalctl -u nginx`, or the source `monitoring` on the dashboard Logs.
 
 ### The key on the node
 
@@ -700,7 +834,7 @@ again every 15 seconds.
 ### With another monitoring server
 
 The node component needs nothing else from this repository. It can push to
-any Prometheus and Loki:
+any Prometheus and Loki, with the two URLs in place of `QDB_OBS_SERVER`:
 
 ```
 QDB_OBS_REMOTE_WRITE_URL=http://prometheus.example.com:9090/api/v1/write
@@ -812,8 +946,9 @@ What to know when reading an alert:
   `availability`, `database`, `rest`, `host`, `log` or `monitoring`.
 
 The rules cannot report that the whole monitoring server is gone. For that,
-let something outside of it ask `http://<server>:3000/api/health`
-regularly.
+let something outside of it ask `https://<server>/api/health` regularly.
+When only nginx is down, the server goes on recording itself, and reports the
+nodes as "Host not reporting".
 
 ### Notifications
 
@@ -866,12 +1001,17 @@ aws secretsmanager get-secret-value \
   --query SecretString --output text --secret-id <admin secret ARN> |
   python3 -c 'import json, sys; print(json.load(sys.stdin)["password"])' \
   > "$password_file"
-python3 verify/check_server.py --grafana http://<address>:3000 \
+python3 verify/check_server.py --grafana https://<address> --ca-file ca.crt \
   --password-file "$password_file" --expect-qdbd-nodes 2
-python3 verify/check_dashboards.py --grafana http://<address>:3000 \
+python3 verify/check_dashboards.py --grafana https://<address> --ca-file ca.crt \
   --password-file "$password_file"
 rm -f "$password_file"
 ```
+
+[Trust the certificate of the server](#trust-the-certificate-of-the-server)
+shows how to get `ca.crt`. Leave `--ca-file` out when the server has a
+certificate of a public CA. A certificate that is not trusted ends both
+scripts at once.
 
 Each of the two has its own exit status: 0 when everything passed, 1 when a
 check failed, 2 when the checks could not run, for example because Grafana
@@ -980,8 +1120,10 @@ the `.example` variable file first and fill it in.
    | Variable of the cluster           | Comes from                                                                            |
    | --------------------------------- | ------------------------------------------------------------------------------------- |
    | `qdbd_ami_id`, `rest_ami_id`      | The two fixture images                                                                |
-   | `monitoring_server_address`       | The server's output `private_ip` (`PrivateIp`)                                        |
+   | `monitoring_server_address`       | The server's output `private_ip` (`PrivateIp`), or its `dns_name`                     |
    | `ingest_client_security_group_id` | The server's output `ingest_client_security_group_id` (`IngestClientSecurityGroupId`) |
+   | `push_secret_arn`                 | The server's output `push_secret_arn` (`PushSecretArn`)                               |
+   | `push_policy_arn`                 | The server's output `push_policy_arn` (`PushPolicyArn`)                               |
 
    ```
    (cd fixtures/opentofu/cluster && tofu init && tofu apply)
@@ -1047,8 +1189,8 @@ python3 fixtures/opentofu/alert-topic/wait_for_alert.py \
 
 ### Remove everything
 
-In this order: the cluster uses a security group of the server, and the
-server uses the topic.
+In this order: the cluster uses a security group and a policy of the server,
+and the server uses the topic.
 
 1. `(cd fixtures/opentofu/cluster && tofu destroy)`
 2. The server, as in [Remove](#remove). With CloudFormation, wait for the
@@ -1163,9 +1305,9 @@ The limits of the parsing:
 
 Alloy pushes metrics with Prometheus remote write and logs with the Loki
 push API. The server needs no list of nodes and no service discovery, and a
-replaced node appears by itself. One security group covers ingestion: the
-server deployment creates an "ingest clients" group, and whatever carries
-it may push.
+replaced node appears by itself. One security group covers the network: the
+server deployment creates an "ingest clients" group, and whatever carries it
+reaches the push port.
 
 Prometheus documents its remote-write receiver as meant for specific
 low-volume uses, not as a replacement for scraping. This stack relies on it
@@ -1195,22 +1337,35 @@ day.
 A node reports only itself: live, with `qdbd` stopped on one of two nodes,
 that node reported `qdb_up 0` and the other kept every sample.
 
-The two ingestion ports have no authentication and also serve the query
-APIs of Prometheus and Loki and their operational endpoints. Whoever may
-push can also read every metric and log line, and can make Loki flush or
-restart.
+nginx stands between the nodes and the stores, because Prometheus and Loki
+have no authentication and serve queries and operational endpoints on the port
+that takes the pushes. It lets two paths through, only as a `POST` and only
+with the token, and sends a fixed path on and never the one that the client
+wrote. Grafana, Prometheus and Loki listen on the loopback interface.
+
+A refused push is answered with 503 and not with 401. Alloy drops a batch for
+good on a 401 and keeps it on a 503. Run in a lab with Alloy 1.23.0: during 40
+seconds in which the server did not accept the token of a node nothing was
+lost.
+
+The credential is a bearer token in a file. Alloy reads the file again on
+every request, so a new token or CA needs no restart, which would lose what
+Alloy holds in memory.
+
+The server's own Alloy pushes over the loopback interface without a token. The
+server then still records itself when nginx or its certificate is broken.
 
 ### Limits of the server
 
-Whoever may push to Prometheus and Loki can also:
+All nodes share one token. Whoever has it, and reaches the push port, can push
+under the name of another node and can fill the disk. It can read and delete
+nothing.
 
-- read all metrics and logs, and the configuration of both services;
-- push under the name of another node;
-- stop Loki through `/ingester/shutdown`, after which systemd starts it
-  again, and make it write its buffers to disk through `/flush`.
-
-It cannot delete what is stored: the delete API of Loki is disabled, and the
-admin API of Prometheus is off by default.
+Grafana, and every plugin that somebody installs in it, runs with access to
+the instance role. A flaw there can give away the admin password and the key
+of the CA, and can put another CA and token into the push secret, which every
+node takes within 20 minutes. "Sign in to Grafana" shows how to deny the role
+to write the secrets once they are filled.
 
 Prometheus is made to scrape, and its documentation advises against its
 remote-write receiver as a general way to collect metrics. Here the
@@ -1234,7 +1389,7 @@ volume must be large enough for them.
 ### One implementation for Terraform and CloudFormation
 
 All boot-time logic is in the image. Both templates create the same
-resources and hand the instance the same five settings in the same way: a
+resources and hand the instance the same eight settings in the same way: a
 cloud-init `write_files` entry that writes
 `/etc/qdb-observability/server.env`. The user-data that the two render is
 identical for identical inputs.
@@ -1269,12 +1424,22 @@ Most differences are forced by CloudFormation. An operator meets these:
 
 ### Secrets
 
-The Grafana admin password is generated on the instance at first boot and
-stored in an AWS Secrets Manager secret that the template creates empty.
-It is in no template, no state file and no user-data. The instance role may
-read the current value of that one secret and write a new one. Every process
-on the instance can use the role, and the write permission is needed only
-once, so "Sign in to Grafana" shows how to take it away.
+The Grafana admin password, the CA and the push token are generated on the
+instance at first boot and stored in AWS Secrets Manager secrets that the
+template creates empty. They are in no template, no state file and no
+user-data. The instance role may read these three secrets and write new values
+into them. A firewall rule on the instance lets only root and Grafana use the
+role. The write permission is rarely needed after the first boot, so "Sign in
+to Grafana" shows how to take it away.
+
+The CA and the token have secrets of their own because their readers differ:
+a node reads the push secret, with the token and the certificate of the CA,
+and cannot read the TLS secret, with the key of the CA.
+
+The CA is valid for ten years and stays the same when the instance is
+replaced. The certificate that it signs is made anew at every boot and every
+day, and is valid for 397 days, so nothing has to watch for its end. Its key
+is in the memory of the instance only.
 
 Secrets Manager, not SSM Parameter Store, because CloudFormation cannot
 create a `SecureString` parameter, and a parameter that the instance creates
@@ -1294,14 +1459,15 @@ the instance role, and no further daemon runs on the server.
 Grafana 13.4.1, Loki 3.7.11 and Alloy 1.23.0 come from the Grafana package
 repository. Prometheus 3.13.7, the long-term support line, comes from its
 release archive, checked against a SHA-256 that is pinned in the Packer
-template.
+template. nginx and OpenSSL are those of Debian 13, at the version that is
+current when the image is built.
 
 ## Limits
 
 - One server, no high availability. Metrics and logs live on one EBS volume.
-- No TLS and no authentication on the ingestion ports. Access is limited by
-  security groups only, and whoever may push can also read everything and
-  interrupt Loki.
+- One push token for all nodes. It does not prove which node pushes.
+- The server's own CA is unknown to browsers. Import it, or give the server a
+  certificate of your own.
 - The data stays in one availability zone.
 - Alerts go to a standard SNS topic only, not to a FIFO topic.
 - Local storage only, no object storage backend.
