@@ -827,6 +827,11 @@ for good before, as shown in
 and set its `instance_enabled` to `false`. What only Grafana's database holds,
 such as users, stays behind.
 
+A bucket that the old deployment created still belongs to it. **Never empty that
+bucket when you remove the old deployment**, and follow "To keep a bucket that
+the deployment created" in [Remove](#remove). The usual removal would delete the
+data or the settings of the bucket that the new server uses.
+
 ### Get a shell
 
 There is no SSH key and no open SSH port. Use Session Manager:
