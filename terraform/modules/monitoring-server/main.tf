@@ -661,7 +661,7 @@ resource "aws_ebs_volume" "data" {
 
   tags = merge(var.tags, { Name = "${var.name}-data" })
 
-  # A new zone or key would replace the volume and delete all metrics and logs.
+  # A new zone or key would replace the volume and delete what is on it.
   # The zone also counts as new when a depends_on on the module call defers the
   # subnet lookup, although nothing moved. A real move to another zone or key
   # is refused by the network interface below.
