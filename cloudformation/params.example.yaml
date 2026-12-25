@@ -7,8 +7,15 @@
 #     --parameter-overrides file://params.local.json \
 #     --capabilities CAPABILITY_IAM --tags Environment=example
 
+# The value is the name of an SSM parameter. This one holds the last image that
+# build.sh built in this account and region.
+- ParameterKey: ServerAmiParameterName
+  ParameterValue: /qdb/observability/server/ami-id
+
+# Set this to use a certain image, or to stay on it after a build, for example
+# ami-xxxxxxxxxxxxxxxxx
 - ParameterKey: ServerAmiId
-  ParameterValue: ami-xxxxxxxxxxxxxxxxx
+  ParameterValue: ""
 
 - ParameterKey: ServerInstanceType
   ParameterValue: t4g.medium
