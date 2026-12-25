@@ -497,7 +497,9 @@ data "aws_iam_policy_document" "server" {
   }
 
   # The metrics are below mimir/ and the logs below loki/. Whatever else is in
-  # a bucket that the caller names stays out of reach.
+  # a bucket that the caller names can be listed by the statement above, but
+  # not read. A condition on the prefix there could turn the 404 for an object
+  # that does not exist into a 403.
   statement {
     sid = "UseStoreObjects"
     actions = [
