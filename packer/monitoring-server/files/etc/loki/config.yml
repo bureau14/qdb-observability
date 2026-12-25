@@ -1,6 +1,6 @@
-# Loki as a single process that stores on the data volume.
-# ${QDB_OBS_LOGS_RETENTION} comes from the environment that server-configure
-# writes; loki.service runs with -config.expand-env=true.
+# Loki as a single process that stores in S3. What is not in the bucket yet is
+# on the data volume. The variables come from the environment file that
+# server-configure writes; loki.service runs with -config.expand-env=true.
 
 auth_enabled: false
 
@@ -15,36 +15,59 @@ server:
 
 common:
   instance_addr: 127.0.0.1
-  path_prefix: /var/lib/observability/loki
-  storage:
-    filesystem:
-      chunks_directory: /var/lib/observability/loki/chunks
-      rules_directory: /var/lib/observability/loki/rules
+  # The write-ahead log, the index that is being built, copies of the index in
+  # the bucket, and the working files of the compactor.
+  path_prefix: ${QDB_OBS_STORES}/loki
   replication_factor: 1
   ring:
     kvstore:
       store: inmemory
+  storage:
+    object_store:
+      storage_prefix: loki
+      # No keys: Loki takes the credentials of the instance role.
+      s3:
+        bucket_name: ${QDB_OBS_BUCKET}
+        region: ${QDB_OBS_REGION}
+        endpoint: s3.${QDB_OBS_REGION}.amazonaws.com
+
+storage_config:
+  # The storage client that Loki 4 uses by default. The older one has no
+  # storage_prefix.
+  use_thanos_objstore: true
 
 ingester:
+  # A chunk goes to the bucket when it is this old, or when its stream was
+  # quiet for this long. Together with the 15 minutes of an index file the two
+  # bound what is lost with the data volume: about an hour and a half. The
+  # defaults give almost three hours.
+  max_chunk_age: 1h
+  chunk_idle_period: 15m
   wal:
-    # How much memory the replay after a crash may use before it writes to
-    # disk. The default of 4 GB is all the memory of the default instance.
-    replay_memory_ceiling: 1GB
+    # A planned stop leaves nothing behind that only the volume holds. The
+    # default is to leave it to the replay at the next start.
+    flush_on_shutdown: true
+    # How much memory the replay after a crash may use before it flushes. It
+    # must stay below the memory that server-configure gives Loki.
+    replay_memory_ceiling: 400MB
 
 schema_config:
   configs:
     - from: 2024-01-01
       store: tsdb
-      object_store: filesystem
+      object_store: s3
       schema: v13
       index:
         prefix: index_
         period: 24h
 
 compactor:
-  working_directory: /var/lib/observability/loki/compactor
+  # Deletes what is past its retention. No lifecycle rule of the bucket does.
   retention_enabled: true
-  delete_request_store: filesystem
+  delete_request_store: s3
+  # The list of the chunks that wait for their deletion. In the bucket and not
+  # on the volume: chunks on a lost list would stay for ever.
+  deletion_marker_object_store_prefix: deletion-markers/
 
 limits_config:
   retention_period: ${QDB_OBS_LOGS_RETENTION}
@@ -54,7 +77,7 @@ limits_config:
   # What Loki does not store, whatever a node sends:
   # - lines older than a week. A node that starts shipping an existing log
   #   file sends its old lines too.
-  # - lines more than an hour older than the newest line of the same stream
+  # - lines more than 30 minutes older than the newest line of the same stream
   #   (half of ingester.max_chunk_age). A node that was cut off is not
   #   affected: it sends its streams in order, and they are its own.
   reject_old_samples: true
