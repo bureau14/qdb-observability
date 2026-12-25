@@ -1351,6 +1351,13 @@ the CA reach it by themselves. In this order all of them go on pushing:
 4. Give every node the new name, as `QDB_OBS_SERVER` or in its two URLs, see
    [At deployment](#at-deployment). The stacks of step 2 can import the values
    again.
+
+   New user-data alone does not reach a node that is already up: cloud-init
+   writes `node.env` only at the first boot. Replace the instance, or make the
+   same change in `/etc/qdb-observability/node.env` on it and run
+   `sudo systemctl restart qdb-observability-node alloy`. Before the next step,
+   `/run/qdb-observability/alloy.env` on every node must show the new name.
+
 5. Only then, if you want one, give the server a certificate of your own that
    covers only the new name.
 
