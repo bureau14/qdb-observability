@@ -1296,7 +1296,9 @@ A node reaches only port 8443, because the security group of the server admits
 it to nothing else. What the server itself would answer on the other ports is
 checked with `--all-ports`: Grafana's port must serve no plain HTTP, and the
 ports of Grafana, Prometheus, Loki and Alloy must refuse a connection. For
-the time of that check, admit the node to every port of the server's group:
+the time of that check, both sides must allow every TCP port. A group of the node
+itself must let it out to them; the group of the test fixture does. And the group
+of the server must admit the node:
 
 ```
 rule=(--group-id <security_group_id> --protocol tcp --port 0-65535 \

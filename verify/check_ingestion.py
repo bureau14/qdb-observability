@@ -13,8 +13,9 @@ many of them, as it should, and logs each of those in the journal of nginx.
 
 With --all-ports it also checks that Grafana's port serves no plain HTTP and
 that the server's other ports are closed. For that the security group of the
-server must admit this node to all TCP ports for the time of the check. The
-group would otherwise answer in place of the server.
+server must admit this node to all TCP ports for the time of the check, and a
+group of this node must let it out to them. The groups would otherwise answer
+in place of the server.
 
 Prints one line per check, and never the token.
 
@@ -263,7 +264,7 @@ def check_closed(server, port):
     except ConnectionRefusedError:
         return True, "connection refused"
     except socket.timeout:
-        return False, "no answer: the security group of the server does not admit this node to the port"
+        return False, "no answer: a security group of the server or of this node does not allow the connection"
     return False, "something listens there"
 
 
