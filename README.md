@@ -696,6 +696,15 @@ server off:
    nothing, and the metrics that it holds back are lost when its Alloy
    restarts.
 
+**From a version that did not use S3**, make sure before the update that the
+server will reach the bucket. Otherwise it takes in nothing that belongs there:
+
+- The subnet needs a route to S3: a gateway endpoint or a NAT gateway.
+- A permissions boundary must allow `s3:ListBucket` on the bucket, and
+  `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and
+  `s3:AbortMultipartUpload` on its objects. With `kms_key_arn` it must also
+  allow `kms:Decrypt` and `kms:GenerateDataKey` through S3.
+
 **From a version that kept the logs on the data volume**, the logs from before
 are not copied to the bucket, and Grafana no longer shows them. The metrics
 stay. The old logs still take their space on the volume. Once you are sure that
