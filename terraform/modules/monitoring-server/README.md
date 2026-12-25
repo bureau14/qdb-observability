@@ -117,6 +117,15 @@ names. Nodes push on port 8443. A node that pushes needs the group
 `ingest_client_security_group_id`, the policy `push_policy_arn` on its role,
 and `push_secret_arn` in its settings.
 
+The output `ingest` is one object with all of this, to hand to the
+configuration of a cluster: `server_address`, `remote_write_url`,
+`loki_push_url`, `security_group_id`, `ingest_client_security_group_id`,
+`push_secret_arn` and `push_policy_arn`. `server_address` is the `dns_name`, or
+the private address without one. To read the object from another root through
+`terraform_remote_state`, declare it as an output of your root, because only
+those are visible there. The README of the repository says
+[what to do with each value](../../../README.md#at-deployment).
+
 The server signs its certificate with a CA of its own, which browsers do not
 know. The README of the repository shows how to
 [trust it or replace it](../../../README.md#trust-the-certificate-of-the-server).
@@ -138,6 +147,7 @@ empty, and the server fills them at its first boot.
 | `tls_secret_arn`                  | The secret with the server's own CA, or with your certificate      |
 | `push_secret_arn`                 | The secret with the push token and the CA certificate              |
 | `push_policy_arn`                 | The policy that lets a node read that secret                       |
+| `ingest`                          | All that a cluster needs, in one object, see "Access"              |
 | `data_volume_id`                  | The volume with Grafana's database and the newest metrics and logs |
 | `bucket_name`                     | The bucket, created or passed in                                   |
 | `iam_role_name`                   | The role of the instance                                           |
