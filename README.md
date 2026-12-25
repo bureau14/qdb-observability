@@ -365,8 +365,9 @@ server or wait for the next day. The server looks at the secret at every boot
 and once a day, so a renewed certificate needs the same two steps and no
 restart. A certificate that does not fit its key is refused and the old one
 stays until the next boot. The server keeps no certificate on its disk, so
-after a boot nginx does not start until the secret is right. One that has expired, that covers neither the name nor the address, or
-that its `ca_certificate` did not sign is used, with a warning in the journal:
+after a boot nginx does not start until the secret is right. One that has
+expired, that covers neither the name nor the address, or that its
+`ca_certificate` did not sign is used, with a warning in the journal:
 
 ```
 sudo journalctl -b -u qdb-observability-tls -u nginx
