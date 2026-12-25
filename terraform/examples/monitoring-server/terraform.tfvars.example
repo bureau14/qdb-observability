@@ -10,15 +10,20 @@ subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
 
 # Who may open Grafana. Without one of these three, nobody can. Every source
 # that is set is admitted, so name the narrowest one that works, such as the
-# range of a VPN or a single host. Never use 0.0.0.0/0: there is no TLS.
+# range of a VPN or a single host. Never use 0.0.0.0/0: the server is meant
+# for a private network.
 # ui_ingress_cidr              = "10.0.0.10/32"
 # ui_ingress_prefix_list_id    = "pl-xxxxxxxxxxxxxxxxx"
 # ui_ingress_security_group_id = "sg-xxxxxxxxxxxxxxxxx"
 
-# Members of the ingest clients security group may always push. These admit
-# others, who can then also read everything that is stored.
+# Members of the ingest clients security group always reach the push port.
+# These admit others. Whoever pushes also needs the token of the push secret.
 # ingest_ingress_cidr           = "10.0.0.10/32"
 # ingest_ingress_prefix_list_id = "pl-xxxxxxxxxxxxxxxxx"
+
+# A name that you make a DNS record for, used in every URL and in the
+# certificate. Set it before the first cluster pushes.
+# dns_name = "monitoring.example.com"
 
 # A standard topic, not a FIFO topic.
 # alert_sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:example"
