@@ -378,8 +378,18 @@ Resources:
         ServerAmiId: !Ref ServerImage
 ```
 
-`aws cloudformation package --s3-bucket <bucket>` uploads the nested template
-and writes one that you can deploy. Four things differ:
+With this in `parent.yaml`, the first command uploads the nested template to a
+bucket of yours in the same region and writes a template that names it. The
+second one deploys that:
+
+```
+aws cloudformation package --template-file parent.yaml \
+  --s3-bucket <bucket> --output-template-file parent.packaged.yaml
+aws cloudformation deploy --template-file parent.packaged.yaml \
+  --stack-name <name> --capabilities CAPABILITY_IAM
+```
+
+Four things differ:
 
 - Your template reads the SSM parameter and hands the id down, as above. AWS
   does not say whether an update of the outer stack reads a parameter of the
