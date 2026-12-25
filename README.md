@@ -369,7 +369,7 @@ after a boot nginx does not start until the secret is right. One that has expire
 that its `ca_certificate` did not sign is used, with a warning in the journal:
 
 ```
-journalctl -b -u qdb-observability-tls -u nginx
+sudo journalctl -b -u qdb-observability-tls -u nginx
 ```
 
 The nodes learn of another CA through the push secret, within 20 minutes.
@@ -829,7 +829,7 @@ sudo journalctl -b -u alloy -u qdb-observability-push-credential
 A node whose token the server does not accept gets the status 503 on every
 push. Alloy logs that, holds the data back and tries again. The server names
 the address of such a node in the journal of nginx, with `may_push=0`:
-`journalctl -u nginx`, or the source `monitoring` on the dashboard Logs.
+`sudo journalctl -u nginx`, or the source `monitoring` on the dashboard Logs.
 
 ### The key on the node
 
