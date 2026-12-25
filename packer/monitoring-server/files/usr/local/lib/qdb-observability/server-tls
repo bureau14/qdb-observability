@@ -119,10 +119,11 @@ certificate_covers_server() {
       openssl x509 -in "$WORK/server.crt" -noout -checkhost "$dns_name" | grep -q 'does match'; }
 }
 
-# With a private CA only that one counts, as on a node.
+# With a private CA only that one counts, as on a node. It can be one that
+# another CA signed: a node does not ask for the root behind it.
 certificate_is_trusted() {
   if [ -s "$WORK/ca.crt" ]; then set -- -no-CApath -no-CAstore -CAfile "$WORK/ca.crt"; else set --; fi
-  openssl verify "$@" -purpose sslserver -untrusted "$WORK/server.crt" "$WORK/server.crt" >/dev/null 2>&1
+  openssl verify "$@" -partial_chain -purpose sslserver -untrusted "$WORK/server.crt" "$WORK/server.crt" >/dev/null 2>&1
 }
 
 # take_operator_certificate TLS_SECRET
