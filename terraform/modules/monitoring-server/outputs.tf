@@ -53,6 +53,19 @@ output "push_policy_arn" {
   value       = aws_iam_policy.push.arn
 }
 
+output "ingest" {
+  description = "All that a cluster needs to push, in one object: where to push, the two security groups, the push secret and the policy to read it."
+  value = {
+    server_address                  = local.server_host
+    remote_write_url                = "https://${local.server_host}:8443/api/v1/push"
+    loki_push_url                   = "https://${local.server_host}:8443/loki/api/v1/push"
+    security_group_id               = aws_security_group.server.id
+    ingest_client_security_group_id = aws_security_group.ingest_clients.id
+    push_secret_arn                 = aws_secretsmanager_secret.push.arn
+    push_policy_arn                 = aws_iam_policy.push.arn
+  }
+}
+
 output "data_volume_id" {
   description = "ID of the volume with Grafana's database and the newest metrics and logs."
   value       = aws_ebs_volume.data.id

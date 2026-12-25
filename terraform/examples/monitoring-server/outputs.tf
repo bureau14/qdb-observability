@@ -53,6 +53,11 @@ output "push_policy_arn" {
   value       = module.monitoring_server.push_policy_arn
 }
 
+output "ingest" {
+  description = "All that a cluster needs to push, in one object: where to push, the two security groups, the push secret and the policy to read it."
+  value       = module.monitoring_server.ingest
+}
+
 output "data_volume_id" {
   description = "ID of the volume with Grafana's database and the newest metrics and logs."
   value       = module.monitoring_server.data_volume_id
