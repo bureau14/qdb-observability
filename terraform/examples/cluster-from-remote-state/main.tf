@@ -1,0 +1,48 @@
+# A cluster in a root of its own, which reads where to push from the state of
+# the server. The cluster is the test fixture of this repository. Put your own
+# cluster in its place: it needs the same one object.
+
+# The state that terraform/examples/monitoring-server keeps in its directory.
+# Apply that root first, and destroy it last.
+#
+# Only the outputs of a root are visible here, not those of a module in it. So
+# the root of the server must declare the output "ingest" itself.
+#
+# Whoever reads the outputs can read that whole state. It holds no value of a
+# secret.
+data "terraform_remote_state" "monitoring" {
+  backend = "local"
+
+  config = {
+    path = "${path.module}/../monitoring-server/terraform.tfstate"
+  }
+
+  # For a state in S3, in place of the two settings above:
+  #
+  # backend = "s3"
+  #
+  # config = {
+  #   bucket = "example-tofu-state"
+  #   key    = "monitoring-server/terraform.tfstate"
+  #   region = "us-east-1"
+  # }
+}
+
+# WARNING: the database of the fixture is on the root volumes of its nodes. A
+# change of an image, of the name or of the server's URLs replaces the nodes
+# and destroys their data. The URLs are read at every plan, so a dns_name that
+# the server gets later does that in the next apply here.
+module "cluster" {
+  source = "../../../fixtures/opentofu/cluster"
+
+  name = var.name
+  tags = var.tags
+
+  vpc_id    = var.vpc_id
+  subnet_id = var.subnet_id
+
+  qdbd_ami_id = var.qdbd_ami_id
+  rest_ami_id = var.rest_ami_id
+
+  ingest = data.terraform_remote_state.monitoring.outputs.ingest
+}
