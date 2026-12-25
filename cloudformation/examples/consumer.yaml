@@ -35,8 +35,9 @@ Parameters:
       NAT gateway or VPC endpoints.
 
   # An image of fixtures/packer/qdbd or fixtures/packer/qdb-rest is good enough
-  # to see host metrics and logs arrive. QuasarDB does not start from it here,
-  # because it waits for the keys that only the fixture cluster makes.
+  # to see host metrics arrive. QuasarDB does not start from it here, because
+  # it waits for the keys that only the fixture cluster makes. So no log line
+  # arrives either: a node sends the log files of QuasarDB and nothing else.
   ImageId:
     Type: AWS::EC2::Image::Id
     Description: >-
