@@ -32,8 +32,8 @@ common:
         endpoint: s3.${QDB_OBS_REGION}.amazonaws.com
 
 storage_config:
-  # The storage client that Loki 4 uses by default. The older one has no
-  # storage_prefix.
+  # The storage client that Loki 4 uses by default. The older one has a prefix
+  # only as an experiment.
   use_thanos_objstore: true
 
 ingester:
