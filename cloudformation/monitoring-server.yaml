@@ -784,7 +784,9 @@ Resources:
                   - "arn:${AWS::Partition}:s3:::${Bucket}"
                   - Bucket: !If [CreatesBucket, !Ref ServerBucket, !Ref ServerBucketName]
               # The metrics are below mimir/ and the logs below loki/. Whatever
-              # else is in a bucket that the caller names stays out of reach.
+              # else is in a bucket that the caller names can be listed by the
+              # statement above, but not read. A condition on the prefix there
+              # could turn the 404 for an object that does not exist into a 403.
               - Sid: UseStoreObjects
                 Effect: Allow
                 Action:

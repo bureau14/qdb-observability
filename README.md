@@ -336,6 +336,9 @@ changes nothing on it. What it needs:
   attach a policy with `kms:Decrypt` and `kms:GenerateDataKey` to the role
   `iam_role_name`. The key policy must allow the role in both cases.
 
+The server can read and change only what is below `mimir/` and `loki/`, but it
+can list the names of all objects in the bucket. A bucket of its own is best.
+
 Give the VPC a gateway endpoint for S3 and add it to the route table of the
 subnet. It costs nothing, and the traffic to the bucket then does not go
 through the NAT gateway, which charges for every gigabyte.
