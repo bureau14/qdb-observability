@@ -140,6 +140,10 @@ for up to 5 minutes and also fails when it cannot confirm the new value by
 then. The parameter can still change after that: read it again with the
 command that the script prints before you deploy.
 
+A deployment takes the image from this parameter unless you give it an id. So
+once a server exists, a build also decides what the next apply or stack update
+does to it, see [Replace the image](#replace-the-image).
+
 The image holds Grafana, Mimir for the metrics, Loki for the logs and Grafana
 Alloy at the versions set in `monitoring-server.pkr.hcl`, and the nginx of
 Debian, together with the datasources, dashboards and alert rules under
@@ -160,6 +164,13 @@ works, see "Check that the server is ready". On a new instance Grafana takes
 two to three minutes to answer, because the volume is still being filled
 from the image. A later boot takes under a minute.
 
+You name no image: both tools read the id of the last build from the SSM
+parameter `/qdb/observability/server/ami-id` in the account and region of the
+deployment. So the image must be built there first, with `build.sh`. The
+credentials need `ssm:GetParameter` on the parameter for OpenTofu and
+Terraform, and `ssm:GetParameters` for CloudFormation. To run a certain image
+instead, set `ami_id` or `ServerAmiId`, which wins.
+
 ### OpenTofu or Terraform
 
 ```
@@ -176,8 +187,6 @@ the directory; use the module from your own root to store it elsewhere:
 module "monitoring_server" {
   source = "github.com/bureau14/qdb-observability//terraform/modules/monitoring-server"
 
-  name      = "qdb-monitoring"
-  ami_id    = "ami-xxxxxxxxxxxxxxxxx"
   vpc_id    = "vpc-xxxxxxxxxxxxxxxxx"
   subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
 
@@ -210,17 +219,25 @@ or has a larger root snapshot than `root_volume_size_gb`. The image must
 therefore stay registered while the server exists. Without it, set
 `instance_enabled` to `false` to change or remove the rest.
 
+The plan also fails with `couldn't find resource` when the SSM parameter does
+not exist, because no image was built in this account and region. It is not
+read while `ami_id` is set or `instance_enabled` is `false`.
+
 ### CloudFormation
 
 CloudFormation checks only the VPC and the zone of the subnet. Check the
 rest yourself, before the first deployment and before every change of the
 image, the instance type or the root volume size. A mistake there otherwise
-shows only after the old instance is gone:
+shows only after the old instance is gone. With `ServerAmiId` set, use that
+image as `image`:
 
 ```
+image="$(aws ssm get-parameter --name /qdb/observability/server/ami-id \
+  --query Parameter.Value --output text)"
+
 aws ec2 describe-subnets --subnet-ids subnet-xxxxxxxxxxxxxxxxx \
   --query 'Subnets[0].[CidrBlock,MapPublicIpOnLaunch]'
-aws ec2 describe-images --image-ids ami-xxxxxxxxxxxxxxxxx \
+aws ec2 describe-images --image-ids "$image" \
   --query 'Images[0].[State,Architecture,BlockDeviceMappings[].Ebs.VolumeSize]'
 aws ec2 describe-instance-types --instance-types t4g.medium \
   --query 'InstanceTypes[0].ProcessorInfo.SupportedArchitectures'
@@ -252,12 +269,24 @@ aws cloudformation deploy --stack-name qdb-monitoring \
 The AWS CLI reads a parameter list as JSON only, hence the conversion with
 [yq](https://github.com/mikefarah/yq).
 
+CloudFormation refuses the deployment when the SSM parameter does not exist,
+also when `ServerAmiId` is set and nothing uses the value. For an image that
+`build.sh` did not record in this account and region, set `ServerAmiId`, and
+set `ServerAmiParameterName` to any image parameter that exists. AWS has public
+ones in every region. This lists their names:
+
+```
+aws ssm get-parameters-by-path --path /aws/service/ami-amazon-linux-latest \
+  --query 'Parameters[].Name'
+```
+
 ### Settings
 
 | Terraform variable              | CloudFormation parameter          | Default      | Meaning                                                                             |
 | ------------------------------- | --------------------------------- | ------------ | ----------------------------------------------------------------------------------- |
-| `name`                          | the stack name                    | required     | Prefix of every `Name` tag                                                          |
-| `ami_id`                        | `ServerAmiId`                     | required     | The image built above                                                               |
+| `name`                          | the stack name                    | see right    | Prefix of every `Name` tag. `qdb-observability` in Terraform, a stack name required |
+| `ami_ssm_parameter_name`        | `ServerAmiParameterName`          | see right    | SSM parameter with the id of the image, `/qdb/observability/server/ami-id`          |
+| `ami_id`                        | `ServerAmiId`                     | none         | A certain image, in place of the one that the parameter names                       |
 | `vpc_id`                        | `ServerVpcId`                     | required     | Existing VPC                                                                        |
 | `subnet_id`                     | `ServerSubnetId`                  | required     | Existing private subnet                                                             |
 | (taken from the subnet)         | `ServerAvailabilityZone`          | required     | Zone of the subnet. CloudFormation cannot look it up                                |
@@ -862,7 +891,9 @@ server needs it too, see
 
 ### Change a setting
 
-What a change does depends on the setting:
+After a build of a new image, any change also concerns the image, unless you
+set one yourself. See "Replace the image" first. Otherwise what a change does
+depends on the setting:
 
 - **Retention and the alert topic**: change the variable or parameter and
   apply again. Both tools stop and start the instance, and the server
@@ -967,8 +998,12 @@ and not yet delivered.
 
 ### Replace the image
 
-OpenTofu and Terraform replace the instance in one `apply` with the new
-`ami_id`. The data volume, the bucket and the address stay.
+Build the new image with `build.sh`. The running server does not change until
+the next deployment. The data volume, the bucket and the address stay in a
+replacement.
+
+OpenTofu and Terraform replace the instance in the next `apply`, whatever else
+it changes. The plan shows it.
 
 Update the module or template together with the image, to the same version. An
 image that misses a setting of its deployment says so in the journal of
@@ -977,7 +1012,28 @@ image that misses a setting of its deployment says so in the journal of
 CloudFormation starts a replacement before it removes the old instance,
 which cannot work while the old one holds the address and the volume. It
 takes two updates: first `ServerInstanceEnabled` set to `"false"`, then
-`"true"` together with the new `ServerAmiId`.
+`"true"`, which starts the new image.
+
+**With CloudFormation, a build also affects updates that are not about the
+image.** Every update reads the SSM parameter again. After a build, an update
+that only changes the retention therefore tries to replace the instance too. It
+fails, and is rolled back. Either replace the image first, with the two updates,
+or keep the running image: set `ServerAmiId` to its id, which this prints, in
+the same update:
+
+```
+aws ec2 describe-instances --query 'Reservations[0].Instances[0].ImageId' \
+  --output text --instance-ids "$(aws cloudformation describe-stacks \
+    --stack-name qdb-monitoring --output text \
+    --query 'Stacks[0].Outputs[?OutputKey==`InstanceId`].OutputValue')"
+```
+
+To decide yourself when a server gets a new image, set `ami_id` or
+`ServerAmiId` for good. A new image is then a new value there, or an empty one
+for the last build: one `apply`, or the second of the two updates. Set it to
+the id of an earlier image to go back to that one. Also set it when you build
+for two architectures, because the parameter holds only the last build of
+either.
 
 **From a version without TLS**, where Grafana answered on port 3000 and nodes
 pushed to ports 9090 and 3100, the server, its deployment and the nodes only
@@ -1372,7 +1428,10 @@ The first command ends with an error once the deletion has failed.
 The images and their snapshots stay until they are removed, and so does the
 parameter that names the last image. The first command lists the images of
 all builds, the second removes one of them, and the third removes the
-parameter:
+parameter. Keep an image that a server runs, and the one that the parameter
+names while it exists. Remove the parameter last, and only when no server in
+the account and region is left: other deployments read it, and so does
+`tofu destroy`.
 
 ```
 aws ec2 describe-images --owners self \
@@ -1969,7 +2028,7 @@ the `.example` variable file first and fill it in.
    (cd fixtures/opentofu/alert-topic && tofu init && tofu apply)
    ```
 
-3. [Deploy the server](#deploy-the-server) with its image, and with the
+3. [Deploy the server](#deploy-the-server) with the
    `topic_arn` of step 2 as `alert_sns_topic_arn` (CloudFormation:
    `ServerAlertSnsTopicArn`).
 4. Deploy the cluster with these values:
@@ -2054,7 +2113,8 @@ and the server uses the topic.
    end: `aws cloudformation wait stack-delete-complete --stack-name qdb-monitoring`
 3. `(cd fixtures/opentofu/alert-topic && tofu destroy)`
 4. The images with their snapshots, one command for each id. [Remove](#remove)
-   lists the ids of the server images. Those of the fixture images are in
+   lists the ids of the server images, and has the command for the parameter
+   that names the last one. Those of the fixture images are in
    their two `packer-manifest.json` files, also those of earlier builds:
 
    ```
@@ -2541,6 +2601,7 @@ Most differences are forced by CloudFormation. An operator meets these:
   there are checks to make by hand;
 - a replacement of the instance takes two steps, and a new root volume size
   is such a replacement;
+- the SSM parameter with the image id must exist even when an image is set;
 - the private address is replaced at every change of its setting, also when
   the setting is emptied.
 
