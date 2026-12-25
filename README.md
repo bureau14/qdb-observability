@@ -650,7 +650,7 @@ metrics and no logs: Alloy does not start, and tries again every 15 seconds.
 Both cases are in the journal:
 
 ```sh
-journalctl -b -u alloy -u qdb-observability-push-credential
+sudo journalctl -b -u alloy -u qdb-observability-push-credential
 ```
 
 ### The key on the node
