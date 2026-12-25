@@ -395,10 +395,11 @@ journalctl -b -u 'qdb-observability-*'
 
 Two causes are likely. Without a route to Secrets Manager, nginx waits for its
 certificate and Grafana for its password, so no port answers. Both say so in
-the journal, and Prometheus and Loki run. Without a data volume within ten minutes of the start, none of the three
-runs, and the instance needs a restart once the volume is attached. When
-Session Manager cannot reach the instance either, look at the route from the
-subnet to the AWS APIs first.
+the journal, and Prometheus and Loki run. Without a data volume within ten
+minutes of the start, Grafana, Prometheus and Loki do not run, nginx answers
+with status 502, and the instance needs a restart once the volume is attached.
+When Session Manager cannot reach the instance either, look at the route from
+the subnet to the AWS APIs first.
 
 ### Sign in to Grafana
 
