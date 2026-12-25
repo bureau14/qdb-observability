@@ -232,10 +232,14 @@ output "push_secret_arn" {
 output "instance_id" {
   value = module.monitoring_server.instance_id
 }
+
+output "bucket_name" {
+  value = module.monitoring_server.bucket_name
+}
 ```
 
 A root shows only the outputs that it declares itself, and the commands
-below read these four. For a cluster in a root of its own, declare `ingest`
+below need these five. For a cluster in a root of its own, declare `ingest`
 too, see [At deployment](#at-deployment). The example root declares all of them.
 [The module's README](terraform/modules/monitoring-server/README.md) lists
 its inputs and outputs.
