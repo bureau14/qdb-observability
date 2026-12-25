@@ -31,6 +31,12 @@ variable "server_name" {
   default     = "qdb-observability"
 }
 
+variable "instance_enabled" {
+  description = "Whether the instance of the server exists. Set it to false before a removal, so that the server writes no more into the bucket. Everything else stays."
+  type        = bool
+  default     = true
+}
+
 variable "ui_ingress_cidr" {
   description = "IPv4 CIDR that may open the Grafana UI. Leave empty for no CIDR rule."
   type        = string
