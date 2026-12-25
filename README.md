@@ -523,6 +523,22 @@ which cannot work while the old one holds the address and the volume. It
 takes two updates: first `ServerInstanceEnabled` set to `"false"`, then
 `"true"` together with the new `ServerAmiId`.
 
+**From a version without TLS**, where Grafana answered on port 3000 and nodes
+pushed to ports 9090 and 3100, the server, its deployment and the nodes only
+work together at the same version. Nothing refuses a mixture, and it cuts the
+server off:
+
+1. Build the server image and the node images, or have the installer of the
+   node component ready.
+2. Update the server with the new module or template and the new image at the
+   same time: one `apply`, or both updates of CloudFormation with the new
+   template. The data, the address and the admin password stay. Grafana is at
+   the output `grafana_url` from now on.
+3. Update every node right after that: the new node component, and the policy
+   and the settings of [At deployment](#at-deployment). Until then it sends
+   nothing, and the metrics that it holds back are lost when its Alloy
+   restarts.
+
 A newer image may number its system users differently. The server hands
 the directories on the data volume to the right users when it starts.
 
