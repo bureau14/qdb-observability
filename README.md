@@ -2300,7 +2300,8 @@ the `.example` variable file first and fill it in.
    Two example roots take `ingest` from the server without a copy:
    `terraform/examples/cluster-from-remote-state` in place of this step, and
    `terraform/examples/server-and-cluster` in place of steps 3 and 4, without
-   the alert topic. Run them, and later `tofu destroy`, in their own directory.
+   the alert topic. Run them in their own directory, see
+   [Remove everything](#remove-everything) for their removal.
 
    **Warning:** the database is on the root volumes of the nodes. A later
    `apply` that changes an image, the name, the node count, the server's
@@ -2365,8 +2366,12 @@ python3 fixtures/opentofu/alert-topic/wait_for_alert.py \
 In this order: the cluster uses a security group and a policy of the server,
 and the server uses the topic.
 
-1. `(cd fixtures/opentofu/cluster && tofu destroy)`
-2. The server, as in [Remove](#remove). With CloudFormation, wait for the
+1. `(cd fixtures/opentofu/cluster && tofu destroy)`, or the same in
+   `terraform/examples/cluster-from-remote-state`. Leave this step out for
+   `terraform/examples/server-and-cluster`: step 2 in that directory removes the
+   cluster too.
+2. The server, as in [Remove](#remove): disable the instance, empty the bucket,
+   destroy the rest. With CloudFormation, wait for the
    end: `aws cloudformation wait stack-delete-complete --stack-name qdb-monitoring`
 3. `(cd fixtures/opentofu/alert-topic && tofu destroy)`
 4. The images with their snapshots, one command for each id. [Remove](#remove)
