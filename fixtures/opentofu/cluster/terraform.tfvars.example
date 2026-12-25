@@ -13,11 +13,14 @@ subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
 qdbd_ami_id = "ami-xxxxxxxxxxxxxxxxx"
 rest_ami_id = "ami-xxxxxxxxxxxxxxxxx"
 
-# Outputs of the monitoring server deployment: private_ip and
-# ingest_client_security_group_id (PrivateIp and IngestClientSecurityGroupId
-# of the CloudFormation stack).
+# Outputs of the monitoring server deployment: private_ip,
+# ingest_client_security_group_id, push_secret_arn and push_policy_arn
+# (PrivateIp, IngestClientSecurityGroupId, PushSecretArn and PushPolicyArn of
+# the CloudFormation stack). A server with a dns_name is named by that.
 monitoring_server_address       = "10.0.0.10"
 ingest_client_security_group_id = "sg-xxxxxxxxxxxxxxxxx"
+push_secret_arn                 = "arn:aws:secretsmanager:us-east-1:xxxxxxxxxxxx:secret:example"
+push_policy_arn                 = "arn:aws:iam::xxxxxxxxxxxx:policy/example"
 
 tags = {
   Environment = "example"

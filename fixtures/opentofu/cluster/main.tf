@@ -20,6 +20,7 @@ locals {
   # that a deployment hands to it.
   node_env = <<-EOT
     QDB_OBS_SERVER=${var.monitoring_server_address}
+    QDB_OBS_PUSH_SECRET_ID=${var.push_secret_arn}
     QDB_OBS_CLUSTER=${var.name}
   EOT
 }
@@ -182,6 +183,15 @@ resource "aws_iam_role_policy_attachment" "ssm" {
   policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonSSMManagedEC2InstanceDefaultPolicy"
 }
 
+# Every instance pushes, so every role may read the push secret of the
+# monitoring server.
+resource "aws_iam_role_policy_attachment" "push" {
+  for_each = local.role_policies
+
+  role       = aws_iam_role.fixture[each.key].name
+  policy_arn = var.push_policy_arn
+}
+
 resource "aws_iam_instance_profile" "fixture" {
   for_each = local.role_policies
 
@@ -254,6 +264,7 @@ resource "aws_instance" "node" {
 
   depends_on = [
     aws_iam_role_policy.fixture,
+    aws_iam_role_policy_attachment.push,
     aws_iam_role_policy_attachment.ssm,
     aws_vpc_security_group_egress_rule.all,
   ]
@@ -310,6 +321,7 @@ resource "aws_instance" "rest" {
 
   depends_on = [
     aws_iam_role_policy.fixture,
+    aws_iam_role_policy_attachment.push,
     aws_iam_role_policy_attachment.ssm,
     aws_vpc_security_group_egress_rule.all,
   ]

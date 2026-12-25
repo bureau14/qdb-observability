@@ -6,7 +6,7 @@ QuasarDB. The order of all steps is in the
 [main README](../../../README.md#test-fixtures).
 
 - **Input**: `terraform.tfvars`, copied from `terraform.tfvars.example`. It
-  needs the two fixture images and two outputs of the monitoring server.
+  needs the two fixture images and four outputs of the monitoring server.
 - **Output**: instance ids, addresses and host labels of the nodes and of
   the REST instance, and the cluster URI.
 - **Owns**: three instances with their network interfaces, one security
@@ -16,8 +16,10 @@ QuasarDB. The order of all steps is in the
 ## What destroys data
 
 The database is on the root volumes of the nodes. A change of an image, of
-`name`, `node_count`, `instance_type`, `monitoring_server_address` or of a
-secret can replace or restart instances, and a replaced node starts empty.
+`name`, `node_count`, `instance_type`, `monitoring_server_address`,
+`push_secret_arn` or of a secret of the fixture can replace or restart
+instances, and a replaced node starts empty. A new value in the push secret
+replaces nothing.
 `tofu destroy` deletes the secrets at once, without a recovery window. Read
 the plan before you confirm it.
 
