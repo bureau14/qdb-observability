@@ -380,11 +380,12 @@ cover.
 
 ### Check that the server is ready
 
-From a machine that may open Grafana, with the `ca.crt` of above. Leave
-`--cacert` out when the server has a certificate of a public CA:
+From a machine that may open Grafana, with the `ca.crt` of above and the output
+`grafana_url` (`GrafanaUrl`). Leave `--cacert` out when the server has a
+certificate of a public CA:
 
 ```
-curl --fail --cacert ca.crt https://<address>/api/health
+curl --fail --cacert ca.crt <grafana_url>/api/health
 ```
 
 The scripts in `verify/` check the rest: data sources, dashboards, alert
@@ -1026,9 +1027,9 @@ aws secretsmanager get-secret-value \
   --query SecretString --output text --secret-id <admin secret ARN> |
   python3 -c 'import json, sys; print(json.load(sys.stdin)["password"])' \
   > "$password_file"
-python3 verify/check_server.py --grafana https://<address> --ca-file ca.crt \
+python3 verify/check_server.py --grafana <grafana_url> --ca-file ca.crt \
   --password-file "$password_file" --expect-qdbd-nodes 2
-python3 verify/check_dashboards.py --grafana https://<address> --ca-file ca.crt \
+python3 verify/check_dashboards.py --grafana <grafana_url> --ca-file ca.crt \
   --password-file "$password_file"
 rm -f "$password_file"
 ```
