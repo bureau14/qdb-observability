@@ -30,8 +30,10 @@ data "terraform_remote_state" "monitoring" {
 
 # WARNING: the database of the fixture is on the root volumes of its nodes. A
 # change of an image, of the name or of the server's URLs replaces the nodes
-# and destroys their data. The URLs are read at every plan, so a dns_name that
-# the server gets later does that in the next apply here.
+# and destroys their data. So does another push secret, which the server gets
+# with a new name or after somebody deleted the old one. The URLs and the ARN of
+# the secret are read at every plan, so a dns_name that the server gets later
+# does that in the next apply here.
 module "cluster" {
   source = "../../../fixtures/opentofu/cluster"
 
