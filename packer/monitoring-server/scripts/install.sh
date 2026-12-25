@@ -20,9 +20,9 @@ LIB=usr/local/lib/qdb-observability
 SHARE=usr/local/share/qdb-observability
 
 install_packages() {
-  # xfsprogs and nvme-cli: the data volume. awscli: the Grafana admin secret.
-  # nftables: the rule for the instance metadata service. nginx and openssl:
-  # TLS and its certificate.
+  # xfsprogs and nvme-cli: the data volume. awscli: the three secrets of the
+  # server. nftables: the rule for the instance metadata service. nginx and
+  # openssl: TLS and its certificate.
   apt-get install -y -q --no-install-recommends xfsprogs nvme-cli awscli python3 nftables nginx openssl
   # The nginx package starts nginx at once and at every boot. Here
   # qdb-observability-tls.service starts it, once there is a certificate.
