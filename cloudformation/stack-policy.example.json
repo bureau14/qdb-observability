@@ -12,7 +12,9 @@
       "Action": ["Update:Replace", "Update:Delete"],
       "Resource": [
         "LogicalResourceId/ServerDataVolume",
-        "LogicalResourceId/ServerAdminSecret"
+        "LogicalResourceId/ServerAdminSecret",
+        "LogicalResourceId/ServerTlsSecret",
+        "LogicalResourceId/ServerPushSecret"
       ]
     }
   ]
