@@ -22,7 +22,7 @@
 #   size) takes two updates, see ServerInstanceEnabled. Terraform needs one
 #   apply, and enlarges the root volume in place.
 # - The SSM parameter ServerAmiParameterName must exist even when ServerAmiId
-#   is set. Terraform does not read it then.
+#   is set or the instance is disabled. Terraform does not read it then.
 # - Every change of ServerPrivateIp replaces the network interface, also
 #   emptying it, which gives the server a new address. Terraform keeps the
 #   interface when the value is emptied or set to the address it has.
@@ -181,9 +181,10 @@ Parameters:
       Name of the SSM parameter that holds the ID of the monitoring server AMI.
       The default is the one that build.sh writes. Once the stack has an
       instance, a new AMI takes two updates, see ServerInstanceEnabled. The
-      parameter must exist even when ServerAmiId is set. Without a build in
-      this account and region, name any AMI parameter then, such as a public
-      one below /aws/service/ami-amazon-linux-latest/.
+      parameter must exist even when ServerAmiId is set or the instance is
+      disabled. Without a build in this account and region, name any AMI
+      parameter then, such as a public one below
+      /aws/service/ami-amazon-linux-latest/.
       [Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>]
       [Example: /qdb/observability/server/ami-id]
 

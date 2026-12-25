@@ -275,10 +275,11 @@ The AWS CLI reads a parameter list as JSON only, hence the conversion with
 [yq](https://github.com/mikefarah/yq).
 
 CloudFormation refuses the deployment when the SSM parameter does not exist,
-also when `ServerAmiId` is set and nothing uses the value. For an image that
-`build.sh` did not record in this account and region, set `ServerAmiId`, and
-set `ServerAmiParameterName` to any image parameter that exists. AWS has public
-ones in every region. This lists their names:
+also when nothing uses the value, because `ServerAmiId` is set or
+`ServerInstanceEnabled` is `"false"`. Then set `ServerAmiParameterName` to any
+image parameter that exists. So for an image that `build.sh` did not record in
+this account and region, set both `ServerAmiId` and `ServerAmiParameterName`. AWS
+has public parameters in every region. This lists their names:
 
 ```
 aws ssm get-parameters-by-path --path /aws/service/ami-amazon-linux-latest \
