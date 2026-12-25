@@ -113,8 +113,8 @@ limits:
   # other nodes are already ahead. Alloy buffers for about two hours. A sample
   # older than this window is refused and lost.
   out_of_order_time_window: 3h
-  # A sample of one more series than this is refused and lost. More do not fit
-  # into 4 GiB beside Loki and Grafana.
+  # The samples of any further series are refused and lost. It keeps Mimir from
+  # taking the memory of Loki and Grafana. Raise it with the instance type.
   max_global_series_per_user: 300000
   # Samples per second. Above it Alloy has to wait and try again. The burst is
   # for nodes that catch up.
