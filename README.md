@@ -389,7 +389,12 @@ aws cloudformation deploy --template-file parent.packaged.yaml \
   --stack-name <name> --capabilities CAPABILITY_IAM
 ```
 
-Four things differ:
+The other parameters have the defaults of [Settings](#settings): the nested stack
+creates a data volume of 20 GiB (`ServerDataVolumeSizeGb`) and a bucket of its
+own. To use a bucket of yours, also one that the same template creates, set
+`ServerBucketName`.
+
+Five things differ:
 
 - Your template reads the SSM parameter and hands the id down, as above. AWS
   does not say whether an update of the outer stack reads a parameter of the
@@ -400,11 +405,17 @@ Four things differ:
   of the exports start with it. A stack elsewhere that has to import a value
   needs an export of your own template.
 - What this README says about changes holds for the outer stack: a build also
-  affects its next update, and a new image takes two updates. For those, make
-  `ServerInstanceEnabled` a parameter of your template.
-- The commands below read the outputs of the server's stack. Give the outer
-  stack outputs with the same names, or use the name of the nested stack, which
-  the outer one shows among its resources.
+  affects its next update, and a new image takes two updates. For those, and for
+  a removal, make `ServerInstanceEnabled` a parameter of your template.
+- So does the order of [Remove](#remove). The deletion of the outer stack fails
+  while the bucket of the nested one holds objects, so disable the instance and
+  empty the bucket first. To keep the metrics and logs after a removal, give the
+  server a bucket of yours from the start.
+- The commands below read the outputs of the server's stack, such as
+  `BucketName`. Give the outer stack outputs with the same names, or use the
+  name of the nested stack, which the outer one shows among its resources. An
+  output for `InstanceId` needs a condition, because the nested stack has none
+  while the instance is disabled.
 
 ### Settings
 
