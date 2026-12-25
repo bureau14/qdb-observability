@@ -90,8 +90,8 @@ plan reads. Without it the plan stops with
 `ami_id`.
 
 After another build, the next apply replaces the instance, whatever else it
-changes. The data volume and the address stay. To decide yourself when that
-happens, set `ami_id`. It must be known at plan time.
+changes. The data volume, the bucket and the address stay. To decide yourself
+when that happens, set `ami_id`. It must be known at plan time.
 
 Whoever may write the parameter chooses the image that the next apply runs, with
 the role of the server, its secrets and its data. The module does not check who
