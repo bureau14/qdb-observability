@@ -231,7 +231,8 @@ output "instance_id" {
 ```
 
 A root shows only the outputs that it declares itself, and the commands
-below read these three. The example root declares all of them.
+below read these three. For a cluster in a root of its own, declare `ingest`
+too, see [At deployment](#at-deployment). The example root declares all of them.
 [The module's README](terraform/modules/monitoring-server/README.md) lists
 its inputs and outputs.
 
@@ -429,7 +430,7 @@ is set for you, and one of your own is ignored. AWS allows 50 tags on a
 resource and reserves keys that start with `aws:`. Everyone who can describe
 the resources can read the tags, so never put a secret in one.
 
-Both have the same outputs:
+Both have the same outputs, except for the object `ingest`:
 
 | OpenTofu or Terraform             | CloudFormation                | Meaning                                                            |
 | --------------------------------- | ----------------------------- | ------------------------------------------------------------------ |
@@ -444,6 +445,8 @@ Both have the same outputs:
 | `tls_secret_arn`                  | `TlsSecretArn`                | The secret with the server's own CA, or with your certificate      |
 | `push_secret_arn`                 | `PushSecretArn`               | The secret with the push token and the CA certificate              |
 | `push_policy_arn`                 | `PushPolicyArn`               | The policy that lets a node read that secret                       |
+| `ingest`                          | the exports, see below        | All that a cluster needs, in one object                            |
+| `server_address` in `ingest`      | `ServerAddress`               | The DNS name of the server, or its address without one             |
 | `data_volume_id`                  | `DataVolumeId`                | The volume with Grafana's database and the newest metrics and logs |
 | `bucket_name`                     | `BucketName`                  | The bucket, created or your own                                    |
 | `iam_role_name`                   | `IamRoleName`                 | The role of the instance                                           |
@@ -455,8 +458,23 @@ aws cloudformation describe-stacks --stack-name qdb-monitoring --output text \
   --query 'Stacks[0].Outputs[?OutputKey==`<name>`].OutputValue'
 ```
 
+The object `ingest` has no raw form: read it with `tofu output ingest`.
 `instance_id` is null, and `InstanceId` absent, while the instance is
 disabled.
+
+`ingest` holds `server_address`, `remote_write_url`, `loki_push_url`,
+`security_group_id`, `ingest_client_security_group_id`, `push_secret_arn` and
+`push_policy_arn`. CloudFormation has no objects as outputs. There, every
+output except `InstanceId` is exported as `<stack name>-<output>`, for example
+`qdb-monitoring-RemoteWriteUrl`, and the stack of a cluster in the same account
+and region imports what it needs. The price is that **CloudFormation refuses to
+change or remove a value while a stack imports it**: an update that would do so
+fails and is rolled back. This names the stacks that import a value, and ends
+with an error when there are none:
+
+```
+aws cloudformation list-imports --export-name qdb-monitoring-RemoteWriteUrl
+```
 
 ### The bucket
 
@@ -995,7 +1013,9 @@ depends on the setting:
   shrink.
 - **The address** (`private_ip`): the instance is replaced, see "Replace the
   image". With a new address every node needs its new `QDB_OBS_SERVER`, or,
-  with a `dns_name`, your DNS record its new address.
+  with a `dns_name`, your DNS record its new address. CloudFormation refuses a
+  new address while another stack imports it or, without a `dns_name`, a URL:
+  put the present values in place of the imports first.
 - **The DNS name** (`dns_name`): a stop and a start. The server's own
   certificate then covers the address and the new name, so nodes that push to
   the address go on. Nodes that push to an earlier name hold their data back
@@ -1321,12 +1341,17 @@ the CA reach it by themselves. In this order all of them go on pushing:
 1. Make the DNS record. When the nodes use an earlier name, prepare the
    server for both names. With a certificate of your own, put one into the TLS
    secret that covers the old name and the new one. With the server's own CA,
-   give the nodes the server's address as `QDB_OBS_SERVER` first: its
+   give the nodes the server's address in place of the name first: its
    certificate covers the address and only one name.
-2. Set `dns_name` and apply.
-3. Give every node the new name as `QDB_OBS_SERVER`, see
-   [At deployment](#at-deployment).
-4. Only then, if you want one, give the server a certificate of your own that
+2. With CloudFormation only: in every stack that imports `ServerAddress`,
+   `GrafanaUrl`, `RemoteWriteUrl` or `LokiPushUrl`, put the present value in
+   place of the import, and update the stack. No node changes by that. While a
+   stack imports one of the four, the next step fails and is rolled back.
+3. Set `dns_name` and apply.
+4. Give every node the new name, as `QDB_OBS_SERVER` or in its two URLs, see
+   [At deployment](#at-deployment). The stacks of step 2 can import the values
+   again.
+5. Only then, if you want one, give the server a certificate of your own that
    covers only the new name.
 
 #### A secret that was made anew
@@ -1420,7 +1445,11 @@ The order matters. AWS deletes no bucket that holds objects, and a server that
 runs goes on writing into its bucket, once more when it stops:
 
 1. Detach the ingest clients security group from every node and the push policy
-   from every role. AWS deletes neither while it is in use.
+   from every role. AWS deletes neither while it is in use. The same holds for
+   the server's security group while a rule of another group names it.
+   OpenTofu and Terraform notice this only after they have deleted a part of
+   the rest. CloudFormation refuses at once to delete a stack whose exports
+   another stack imports.
 2. Remove the instance alone: set `instance_enabled` to `false`, or
    `ServerInstanceEnabled` to `"false"`, and apply or deploy.
 3. Delete the metrics and logs in the bucket. **Not when another server has
@@ -1568,15 +1597,38 @@ host, as `/etc/apt/sources.list.d/grafana.list`.
 
 A node needs three things of the server's deployment:
 
-1. The network: attach the group `ingest_client_security_group_id` to the
-   node. The group opens port 8443 on the server and has no egress rule, so a
-   group of the node itself must allow the way out: to the server on TCP port
-   8443 and to Secrets Manager on TCP port 443, which the subnet reaches
-   through a NAT gateway or a VPC endpoint. A node that cannot read the push
-   secret sends nothing at all.
+1. The network, in one of two ways:
+   - Attach the group `ingest_client_security_group_id` to the node. Its
+     members may open port 8443 of the server. The group allows that one way
+     out and nothing in, so it widens nothing else on the node.
+   - Or attach nothing and write two rules for a group that the node has
+     already, both for TCP port 8443: ingress on the server's group
+     `security_group_id` from your group, and egress on your group to the
+     server's group. The rules belong to your deployment, and that of the
+     server leaves them alone.
+
+   In both cases a group of the node itself must also allow the way out to
+   Secrets Manager on TCP port 443, which the subnet reaches through a NAT
+   gateway or a VPC endpoint. A node that cannot read the push secret sends
+   nothing at all.
+
 2. The permission: attach the policy `push_policy_arn` to the node's role.
 3. The values: write `/etc/qdb-observability/node.env`, for example with
-   cloud-init. `QDB_OBS_PUSH_SECRET_ID` is the output `push_secret_arn`:
+   cloud-init. `QDB_OBS_PUSH_SECRET_ID` is the output `push_secret_arn`. In
+   place of `QDB_OBS_SERVER` you can set `QDB_OBS_REMOTE_WRITE_URL` to
+   `remote_write_url` and `QDB_OBS_LOKI_URL` to `loki_push_url`.
+
+Nothing of this has to be copied by hand. With OpenTofu or Terraform, all of it
+is in the output `ingest`: pass `module.monitoring_server.ingest` on in the same
+root, or read it from the state of the server with `terraform_remote_state`. In
+CloudFormation, give the stack of the cluster the name of the server's stack as
+a parameter, here `MonitoringStackName`, and import the values:
+
+```yaml
+Fn::ImportValue: !Sub "${MonitoringStackName}-PushSecretArn"
+```
+
+The settings file, written with cloud-init:
 
 ```yaml
 #cloud-config
@@ -2669,6 +2721,8 @@ Most differences are forced by CloudFormation. An operator meets these:
 - a replacement of the instance takes two steps, and a new root volume size
   is such a replacement;
 - the SSM parameter with the image id must exist even when an image is set;
+- the values for a cluster are exports and not one object, and an exported
+  value cannot change while a stack imports it;
 - the private address is replaced at every change of its setting, also when
   the setting is emptied.
 
