@@ -27,7 +27,9 @@ The database is on the root volumes of the nodes. A change of an image, of
 `ingest`, or of a secret of the fixture can replace or restart instances, and a
 replaced node starts empty. A new value in the push secret replaces nothing.
 A `dns_name` that the server gets later changes the URLs, so it replaces the
-nodes too.
+nodes too. The first apply of a cluster that was made before the variable
+`ingest` existed also replaces its nodes, even with the same server. A `region`
+in its `terraform.tfvars` no longer counts, so set `AWS_REGION`.
 `tofu destroy` deletes the secrets at once, without a recovery window. Read
 the plan before you confirm it.
 
