@@ -588,6 +588,11 @@ the journal, and Mimir and Loki run. Without a data volume within ten
 minutes of the start, Grafana, Mimir and Loki do not run, nginx answers
 with status 502, and the instance needs a restart once the volume is attached.
 
+A third cause only delays Grafana. It starts after the first try of Mimir, which
+gives up after about five minutes when the subnet has no route to S3. Until then
+nginx answers with status 502 and no unit is failed. The command below shows
+that too.
+
 When Grafana answers but shows no metrics and no logs, Mimir and Loki may not
 reach their bucket, or may not be allowed to use it. They then stop and start
 again and again, and `sudo journalctl -b -u mimir -u loki` names the error of
