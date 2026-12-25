@@ -70,7 +70,7 @@ variable "root_volume_size_gb" {
 }
 
 variable "data_volume_size_gb" {
-  description = "Size in GiB of the data volume. It holds the metrics, Grafana's database, and the logs that are not in the bucket yet."
+  description = "Size in GiB of the data volume. It holds Grafana's database, and the metrics and logs that are not in the bucket yet."
   type        = number
   default     = 50
 }

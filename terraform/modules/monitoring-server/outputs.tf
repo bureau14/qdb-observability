@@ -54,7 +54,7 @@ output "push_policy_arn" {
 }
 
 output "data_volume_id" {
-  description = "ID of the volume with the metrics and Grafana's database."
+  description = "ID of the volume with Grafana's database and the newest metrics and logs."
   value       = aws_ebs_volume.data.id
 }
 
