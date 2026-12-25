@@ -28,6 +28,12 @@
 - ParameterKey: ServerPrivateIp
   ParameterValue: ""
 
+# A name that you make a DNS record for, used in every URL and in the
+# certificate, for example monitoring.example.com. Set it before the first
+# cluster pushes.
+- ParameterKey: ServerDnsName
+  ParameterValue: ""
+
 - ParameterKey: ServerRootVolumeSizeGb
   ParameterValue: "16"
 
@@ -48,8 +54,8 @@
 
 # Who may open Grafana. Without one of the next three, nobody can. Every source
 # that is set is admitted, so name the narrowest one that works, such as the
-# range of a VPN or a single host. Never use 0.0.0.0/0: there is no TLS.
-# For example 10.0.0.10/32
+# range of a VPN or a single host. Never use 0.0.0.0/0: the server is meant
+# for a private network. For example 10.0.0.10/32
 - ParameterKey: ServerUiIngressCidr
   ParameterValue: ""
 
@@ -59,8 +65,9 @@
 - ParameterKey: ServerUiIngressSecurityGroupId
   ParameterValue: ""
 
-# Members of the ingest clients security group may always push. The next two
-# admit others, who can then also read everything that is stored.
+# Members of the ingest clients security group always reach the push port. The
+# next two admit others. Whoever pushes also needs the token of the push
+# secret.
 - ParameterKey: ServerIngestIngressCidr
   ParameterValue: ""
 
