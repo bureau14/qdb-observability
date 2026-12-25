@@ -110,7 +110,7 @@ groups:
             host metrics or its agent cannot read them. The other alerts of this host follow from this one.
             First check: is the instance running, and can it reach the monitoring server on port 8443?
             Then run "systemctl status alloy" on it. When it runs, look at the journal of nginx on the monitoring
-            server: a push with status 503 had no valid token.
+            server: a line with may_push=0 is a push without a valid token.
         data:
           - refId: A
             datasourceUid: prometheus
