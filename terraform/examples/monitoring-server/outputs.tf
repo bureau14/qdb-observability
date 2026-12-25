@@ -38,6 +38,21 @@ output "admin_secret_arn" {
   value       = module.monitoring_server.admin_secret_arn
 }
 
+output "tls_secret_arn" {
+  description = "ARN of the Secrets Manager secret that holds the server's own CA, or the certificate that the operator puts there."
+  value       = module.monitoring_server.tls_secret_arn
+}
+
+output "push_secret_arn" {
+  description = "ARN of the Secrets Manager secret that holds the push token and the CA certificate, for the settings of every node that pushes."
+  value       = module.monitoring_server.push_secret_arn
+}
+
+output "push_policy_arn" {
+  description = "ARN of the IAM policy to attach to the role of every node that pushes. It allows reading the push secret."
+  value       = module.monitoring_server.push_policy_arn
+}
+
 output "data_volume_id" {
   description = "ID of the volume that stores the metrics and logs."
   value       = module.monitoring_server.data_volume_id

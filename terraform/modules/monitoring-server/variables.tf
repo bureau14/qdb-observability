@@ -5,7 +5,7 @@
 ## Identity
 
 variable "name" {
-  description = "Name of this monitoring server. It prefixes every Name tag and is the name the server reports about itself. Do not change it after the first apply: a new name replaces the security groups, the secret and the IAM role."
+  description = "Name of this monitoring server. It prefixes every Name tag and is the name the server reports about itself. Do not change it after the first apply: a new name replaces the security groups, the secrets, the push policy and the IAM role."
   type        = string
 
   # The CloudFormation template uses the stack name here, so the rules are
@@ -54,7 +54,7 @@ variable "instance_type" {
 }
 
 variable "instance_enabled" {
-  description = "Whether the instance and its volume attachment exist. When false, everything else stays: data volume, network interface, secret, security groups and IAM role."
+  description = "Whether the instance and its volume attachment exist. When false, everything else stays: data volume, network interface, secrets, security groups, push policy and IAM role."
   type        = bool
   default     = true
   nullable    = false
@@ -93,6 +93,19 @@ variable "private_ip" {
   validation {
     condition     = var.private_ip == "" || try(cidrnetmask("${var.private_ip}/32") != "" && cidrhost("${var.private_ip}/32", 0) == var.private_ip, false)
     error_message = "The private IP must be empty or an IPv4 address such as 10.0.1.10."
+  }
+}
+
+variable "dns_name" {
+  description = "DNS name that people and nodes use for the server instead of its address. It goes into every URL and into the certificate. Creating the record is up to you. Needed with a certificate of your own. Set it before the first cluster pushes: nodes keep the URL that they were deployed with."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  # The last label starts with a letter, which tells a name from an address.
+  validation {
+    condition     = length(var.dns_name) <= 253 && can(regex("^(([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)*[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)?$", var.dns_name))
+    error_message = "The DNS name must be empty or a name such as monitoring.example.com, without a scheme, a port or a dot at the end."
   }
 }
 
@@ -215,7 +228,7 @@ variable "ui_ingress_security_group_id" {
 }
 
 variable "ingest_ingress_cidr" {
-  description = "IPv4 CIDR that may push metrics and logs, in addition to members of the ingest clients security group. Leave empty for no CIDR rule. The ports have no authentication and also serve the query APIs, so a source admitted here can read all stored metrics and logs."
+  description = "IPv4 CIDR that may push metrics and logs, in addition to members of the ingest clients security group. Leave empty for no CIDR rule. A push also needs the token of the push secret."
   type        = string
   default     = ""
   nullable    = false
@@ -227,7 +240,7 @@ variable "ingest_ingress_cidr" {
 }
 
 variable "ingest_ingress_prefix_list_id" {
-  description = "ID of a managed prefix list that may push metrics and logs, in addition to members of the ingest clients security group. Leave empty for no prefix list rule. The ports have no authentication and also serve the query APIs, so a source admitted here can read all stored metrics and logs. The value must be known at plan time."
+  description = "ID of a managed prefix list that may push metrics and logs, in addition to members of the ingest clients security group. Leave empty for no prefix list rule. A push also needs the token of the push secret. The value must be known at plan time."
   type        = string
   default     = ""
   nullable    = false
@@ -241,7 +254,7 @@ variable "ingest_ingress_prefix_list_id" {
 ## Encryption and permissions
 
 variable "kms_key_arn" {
-  description = "ARN of a customer managed KMS key that encrypts the data volume, the root volume and the secret. Leave empty for the default keys of the account. Decide before the first apply: the data volume cannot change its key. The key policy must allow the server role and whoever deploys to use the key."
+  description = "ARN of a customer managed KMS key that encrypts the data volume, the root volume and the secrets. Leave empty for the default keys of the account. Decide before the first apply: the data volume cannot change its key. The key policy must allow the server role and whoever deploys to use the key."
   type        = string
   default     = ""
   nullable    = false

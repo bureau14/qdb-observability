@@ -11,6 +11,7 @@ module "monitoring_server" {
   vpc_id     = var.vpc_id
   subnet_id  = var.subnet_id
   private_ip = var.private_ip
+  dns_name   = var.dns_name
 
   root_volume_size_gb          = var.root_volume_size_gb
   data_volume_size_gb          = var.data_volume_size_gb

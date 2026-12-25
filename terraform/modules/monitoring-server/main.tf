@@ -39,12 +39,15 @@ locals {
     ]
   ]))
 
-  # Whoever may push metrics may push logs, so the two ports always get the
-  # same rules.
-  ingest_ports = {
-    prometheus = 9090
-    loki       = 3100
-  }
+  # What people and nodes use in a URL.
+  server_host = var.dns_name == "" ? aws_network_interface.server.private_ip : var.dns_name
+
+  # The secrets that the server reads and fills.
+  server_secret_arns = [
+    aws_secretsmanager_secret.grafana_admin.arn,
+    aws_secretsmanager_secret.tls.arn,
+    aws_secretsmanager_secret.push.arn,
+  ]
 
   # Security group rules have no Name of their own, so the caller's must not
   # end up on them alone.
@@ -69,6 +72,9 @@ locals {
         content: |
           QDB_OBS_NAME=${var.name}
           QDB_OBS_ADMIN_SECRET_ID=${aws_secretsmanager_secret.grafana_admin.arn}
+          QDB_OBS_TLS_SECRET_ID=${aws_secretsmanager_secret.tls.arn}
+          QDB_OBS_PUSH_SECRET_ID=${aws_secretsmanager_secret.push.arn}
+          QDB_OBS_DNS_NAME=${var.dns_name}
           QDB_OBS_ALERT_SNS_TOPIC_ARN=${var.alert_sns_topic_arn}
           QDB_OBS_METRICS_RETENTION_DAYS=${var.metrics_retention_days}
           QDB_OBS_LOGS_RETENTION_DAYS=${var.logs_retention_days}
@@ -91,11 +97,8 @@ resource "aws_security_group" "server" {
   }
 }
 
-# Membership is the permission: whoever carries this group may write metrics
-# and logs. The two ports have no authentication and serve more than the push
-# APIs: a member can also read everything that is stored, and can call the
-# operational endpoints of Loki, which flush it or shut its ingester down. It
-# cannot delete logs, because the image disables the delete API of Loki.
+# Membership opens the way to the push port, and to nothing else. A push also
+# needs the token of the push secret, see aws_iam_policy.push.
 # The group has no rules of its own, so attaching it to a QuasarDB node opens
 # nothing on that node and widens none of its egress. The empty lists make
 # Terraform remove any rule that is added by hand. The server group must not
@@ -120,8 +123,8 @@ resource "aws_vpc_security_group_ingress_rule" "ui_cidr" {
   security_group_id = aws_security_group.server.id
   description       = "Grafana UI"
   ip_protocol       = "tcp"
-  from_port         = 3000
-  to_port           = 3000
+  from_port         = 443
+  to_port           = 443
   cidr_ipv4         = var.ui_ingress_cidr
 
   tags = local.rule_tags
@@ -133,8 +136,8 @@ resource "aws_vpc_security_group_ingress_rule" "ui_prefix_list" {
   security_group_id = aws_security_group.server.id
   description       = "Grafana UI"
   ip_protocol       = "tcp"
-  from_port         = 3000
-  to_port           = 3000
+  from_port         = 443
+  to_port           = 443
   prefix_list_id    = var.ui_ingress_prefix_list_id
 
   tags = local.rule_tags
@@ -146,8 +149,8 @@ resource "aws_vpc_security_group_ingress_rule" "ui_security_group" {
   security_group_id            = aws_security_group.server.id
   description                  = "Grafana UI"
   ip_protocol                  = "tcp"
-  from_port                    = 3000
-  to_port                      = 3000
+  from_port                    = 443
+  to_port                      = 443
   referenced_security_group_id = var.ui_ingress_security_group_id
 
   tags = local.rule_tags
@@ -155,40 +158,40 @@ resource "aws_vpc_security_group_ingress_rule" "ui_security_group" {
 
 ## Security group rules: ingestion
 
-resource "aws_vpc_security_group_ingress_rule" "ingest_clients" {
-  for_each = local.ingest_ports
+# One port takes the pushes of metrics and of logs.
 
+resource "aws_vpc_security_group_ingress_rule" "ingest_clients" {
   security_group_id            = aws_security_group.server.id
-  description                  = "Ingestion, ${each.key}"
+  description                  = "Ingestion"
   ip_protocol                  = "tcp"
-  from_port                    = each.value
-  to_port                      = each.value
+  from_port                    = 8443
+  to_port                      = 8443
   referenced_security_group_id = aws_security_group.ingest_clients.id
 
   tags = local.rule_tags
 }
 
 resource "aws_vpc_security_group_ingress_rule" "ingest_cidr" {
-  for_each = { for k, p in local.ingest_ports : k => p if var.ingest_ingress_cidr != "" }
+  count = var.ingest_ingress_cidr == "" ? 0 : 1
 
   security_group_id = aws_security_group.server.id
-  description       = "Ingestion, ${each.key}"
+  description       = "Ingestion"
   ip_protocol       = "tcp"
-  from_port         = each.value
-  to_port           = each.value
+  from_port         = 8443
+  to_port           = 8443
   cidr_ipv4         = var.ingest_ingress_cidr
 
   tags = local.rule_tags
 }
 
 resource "aws_vpc_security_group_ingress_rule" "ingest_prefix_list" {
-  for_each = { for k, p in local.ingest_ports : k => p if var.ingest_ingress_prefix_list_id != "" }
+  count = var.ingest_ingress_prefix_list_id == "" ? 0 : 1
 
   security_group_id = aws_security_group.server.id
-  description       = "Ingestion, ${each.key}"
+  description       = "Ingestion"
   ip_protocol       = "tcp"
-  from_port         = each.value
-  to_port           = each.value
+  from_port         = 8443
+  to_port           = 8443
   prefix_list_id    = var.ingest_ingress_prefix_list_id
 
   tags = local.rule_tags
@@ -210,22 +213,45 @@ resource "aws_vpc_security_group_egress_rule" "https" {
   tags = local.rule_tags
 }
 
-## Grafana admin secret
+## Secrets
 
-# Created without a value. The instance generates the password at first boot
-# and writes it here, so the password is never in the state or in user-data.
+# All three are created without a value. The instance generates the values at
+# first boot and writes them here, so none is ever in the state or in
+# user-data.
+#
+# They are deleted at once instead of after the default 30 days, so that a
+# destroy leaves nothing behind. The values are worthless without the server,
+# and CloudFormation deletes a secret in the same way, see
+# aws-cloudformation/cloudformation-coverage-roadmap issue 1999.
+
 resource "aws_secretsmanager_secret" "grafana_admin" {
-  name_prefix = "${var.name}-grafana-admin-"
-  description = "Grafana admin password of the QuasarDB monitoring server"
-  kms_key_id  = var.kms_key_arn == "" ? null : var.kms_key_arn
-
-  # Delete at once instead of after the default 30 days, so that a destroy
-  # leaves nothing behind. The password is worthless without the server, and
-  # CloudFormation deletes the secret in the same way, see
-  # aws-cloudformation/cloudformation-coverage-roadmap issue 1999.
+  name_prefix             = "${var.name}-grafana-admin-"
+  description             = "Grafana admin password of the QuasarDB monitoring server"
+  kms_key_id              = var.kms_key_arn == "" ? null : var.kms_key_arn
   recovery_window_in_days = 0
 
   tags = merge(var.tags, { Name = "${var.name}-grafana-admin" })
+}
+
+# The server's own CA with its key, or the certificate that the operator puts
+# in its place. Only the server reads it.
+resource "aws_secretsmanager_secret" "tls" {
+  name_prefix             = "${var.name}-tls-"
+  description             = "CA or certificate of the QuasarDB monitoring server"
+  kms_key_id              = var.kms_key_arn == "" ? null : var.kms_key_arn
+  recovery_window_in_days = 0
+
+  tags = merge(var.tags, { Name = "${var.name}-tls" })
+}
+
+# What a node needs to push: the token and the certificate of the CA.
+resource "aws_secretsmanager_secret" "push" {
+  name_prefix             = "${var.name}-push-"
+  description             = "Push token and CA certificate of the QuasarDB monitoring server"
+  kms_key_id              = var.kms_key_arn == "" ? null : var.kms_key_arn
+  recovery_window_in_days = 0
+
+  tags = merge(var.tags, { Name = "${var.name}-push" })
 }
 
 ## IAM
@@ -265,9 +291,9 @@ data "aws_iam_policy_document" "server" {
     resources = ["*"]
   }
 
-  # Keeps an earlier password out of reach. A call that names no stage gets the
-  # current version, which is how the server reads the secret, so the condition
-  # must also hold when the stage is absent.
+  # Keeps an earlier value out of reach, here and for the TLS secret. A call
+  # that names no stage gets the current version, which is how the server reads
+  # both, so the condition must also hold when the stage is absent.
   statement {
     sid       = "ReadCurrentGrafanaAdminSecret"
     actions   = ["secretsmanager:GetSecretValue"]
@@ -280,29 +306,56 @@ data "aws_iam_policy_document" "server" {
     }
   }
 
-  # Only the first boot writes the secret. The README shows how to take this
-  # permission away afterwards.
   statement {
-    sid       = "WriteGrafanaAdminSecret"
+    sid       = "ReadCurrentTlsSecret"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [aws_secretsmanager_secret.tls.arn]
+
+    condition {
+      test     = "StringEqualsIfExists"
+      variable = "secretsmanager:VersionStage"
+      values   = ["AWSCURRENT"]
+    }
+  }
+
+  # The server also accepts the token before the current one, which a node uses
+  # until it has read the new one.
+  statement {
+    sid       = "ReadPushSecret"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [aws_secretsmanager_secret.push.arn]
+
+    condition {
+      test     = "StringEqualsIfExists"
+      variable = "secretsmanager:VersionStage"
+      values   = ["AWSCURRENT", "AWSPREVIOUS"]
+    }
+  }
+
+  # The first boot fills the secrets. Later the server writes only a new token
+  # or CA that an operator asks for, and the CA of a certificate that the
+  # operator brings. The README shows how to take this permission away.
+  statement {
+    sid       = "WriteServerSecrets"
     actions   = ["secretsmanager:PutSecretValue"]
-    resources = [aws_secretsmanager_secret.grafana_admin.arn]
+    resources = local.server_secret_arns
   }
 
   # Secrets Manager uses the key in the name of the caller. The key encrypts
   # the volumes too, but that is no work of the server role. The context limits
-  # the role to this one secret.
+  # the role to these secrets.
   dynamic "statement" {
     for_each = var.kms_key_arn == "" ? [] : [var.kms_key_arn]
 
     content {
-      sid       = "UseKeyOfGrafanaAdminSecret"
+      sid       = "UseKeyOfServerSecrets"
       actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
       resources = [statement.value]
 
       condition {
         test     = "StringEquals"
         variable = "kms:EncryptionContext:SecretARN"
-        values   = [aws_secretsmanager_secret.grafana_admin.arn]
+        values   = local.server_secret_arns
       }
     }
   }
@@ -338,6 +391,46 @@ resource "aws_iam_instance_profile" "server" {
   role        = aws_iam_role.server.name
 
   tags = merge(var.tags, { Name = "${var.name}-server" })
+}
+
+# For the role of a node that pushes. A node reads the current version only,
+# and never the TLS secret, which holds the key of the CA.
+data "aws_iam_policy_document" "push" {
+  statement {
+    sid       = "ReadPushSecret"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [aws_secretsmanager_secret.push.arn]
+
+    condition {
+      test     = "StringEqualsIfExists"
+      variable = "secretsmanager:VersionStage"
+      values   = ["AWSCURRENT"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.kms_key_arn == "" ? [] : [var.kms_key_arn]
+
+    content {
+      sid       = "UseKeyOfPushSecret"
+      actions   = ["kms:Decrypt"]
+      resources = [statement.value]
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:EncryptionContext:SecretARN"
+        values   = [aws_secretsmanager_secret.push.arn]
+      }
+    }
+  }
+}
+
+resource "aws_iam_policy" "push" {
+  name_prefix = "${substr(var.name, 0, 30)}-push-"
+  description = "Lets a node push to the QuasarDB monitoring server"
+  policy      = data.aws_iam_policy_document.push.json
+
+  tags = merge(var.tags, { Name = "${var.name}-push" })
 }
 
 ## Data volume
@@ -391,7 +484,7 @@ resource "aws_network_interface" "server" {
     # and an instance that is launched with it then gets a public address.
     precondition {
       condition     = !data.aws_subnet.server.map_public_ip_on_launch
-      error_message = "The subnet ${var.subnet_id} assigns public IPv4 addresses. The server has no TLS and no authentication on its ingestion ports, so it needs a private subnet."
+      error_message = "The subnet ${var.subnet_id} assigns public IPv4 addresses. The server is meant for a private network, so it needs a private subnet."
     }
 
     precondition {
@@ -458,7 +551,7 @@ resource "aws_instance" "server" {
 
   tags = merge(var.tags, { Name = "${var.name}-server" })
 
-  # The first boot writes the admin secret, so the network and the permissions
+  # The first boot fills the three secrets, so the network and the permissions
   # must be in place before the instance starts. The server waits ten minutes
   # for its data volume, so that must exist too.
   depends_on = [

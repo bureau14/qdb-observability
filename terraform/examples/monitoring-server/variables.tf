@@ -8,7 +8,7 @@ variable "region" {
 ## Identity
 
 variable "name" {
-  description = "Name of this monitoring server. It prefixes every Name tag and is the name the server reports about itself. Do not change it after the first apply: a new name replaces the security groups, the secret and the IAM role."
+  description = "Name of this monitoring server. It prefixes every Name tag and is the name the server reports about itself. Do not change it after the first apply: a new name replaces the security groups, the secrets, the push policy and the IAM role."
   type        = string
 }
 
@@ -32,7 +32,7 @@ variable "instance_type" {
 }
 
 variable "instance_enabled" {
-  description = "Whether the instance and its volume attachment exist. When false, everything else stays: data volume, network interface, secret, security groups and IAM role."
+  description = "Whether the instance and its volume attachment exist. When false, everything else stays: data volume, network interface, secrets, security groups, push policy and IAM role."
   type        = bool
   default     = true
 }
@@ -51,6 +51,12 @@ variable "subnet_id" {
 
 variable "private_ip" {
   description = "Private IPv4 address of the server inside the subnet. Leave empty to let AWS choose one. A later change to another address replaces the network interface and the instance."
+  type        = string
+  default     = ""
+}
+
+variable "dns_name" {
+  description = "DNS name that people and nodes use for the server instead of its address. It goes into every URL and into the certificate. Creating the record is up to you. Needed with a certificate of your own. Set it before the first cluster pushes: nodes keep the URL that they were deployed with."
   type        = string
   default     = ""
 }
@@ -114,13 +120,13 @@ variable "ui_ingress_security_group_id" {
 }
 
 variable "ingest_ingress_cidr" {
-  description = "IPv4 CIDR that may push metrics and logs, in addition to members of the ingest clients security group. Leave empty for no CIDR rule. The ports have no authentication and also serve the query APIs, so a source admitted here can read all stored metrics and logs."
+  description = "IPv4 CIDR that may push metrics and logs, in addition to members of the ingest clients security group. Leave empty for no CIDR rule. A push also needs the token of the push secret."
   type        = string
   default     = ""
 }
 
 variable "ingest_ingress_prefix_list_id" {
-  description = "ID of a managed prefix list that may push metrics and logs, in addition to members of the ingest clients security group. Leave empty for no prefix list rule. The ports have no authentication and also serve the query APIs, so a source admitted here can read all stored metrics and logs."
+  description = "ID of a managed prefix list that may push metrics and logs, in addition to members of the ingest clients security group. Leave empty for no prefix list rule. A push also needs the token of the push secret."
   type        = string
   default     = ""
 }
@@ -128,7 +134,7 @@ variable "ingest_ingress_prefix_list_id" {
 ## Encryption and permissions
 
 variable "kms_key_arn" {
-  description = "ARN of a customer managed KMS key that encrypts the data volume, the root volume and the secret. Leave empty for the default keys of the account. Decide before the first apply: the data volume cannot change its key. The key policy must allow the server role and whoever deploys to use the key."
+  description = "ARN of a customer managed KMS key that encrypts the data volume, the root volume and the secrets. Leave empty for the default keys of the account. Decide before the first apply: the data volume cannot change its key. The key policy must allow the server role and whoever deploys to use the key."
   type        = string
   default     = ""
 }
