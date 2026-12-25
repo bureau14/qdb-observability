@@ -22,7 +22,8 @@ module "monitoring_server" {
 #
 # WARNING: the database of the fixture is on the root volumes of its nodes. A
 # change of an image, of the cluster's name or of the server's URLs replaces
-# the nodes and destroys their data.
+# the nodes and destroys their data. So does another push secret, which the
+# server gets with a new server_name or after somebody deleted the old one.
 module "cluster" {
   source = "../../../fixtures/opentofu/cluster"
 
