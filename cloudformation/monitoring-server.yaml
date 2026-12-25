@@ -35,6 +35,10 @@
 # - When ServerBucketName is set later, a bucket that the stack made and that
 #   holds objects stays behind and no longer belongs to the stack. Terraform
 #   reports an error, unless the bucket was taken out of its state before.
+# - A bucket whose deletion fails keeps its settings and its policy. Terraform
+#   has deleted them by then.
+# - The instance does not wait for the policy of the bucket, which exists only
+#   with a bucket of the stack. Terraform creates the policy first.
 # - A rule that someone adds by hand to the ingest clients group stays.
 #   Terraform removes it at the next apply.
 # - A changed ingress source replaces its rule. Terraform changes the rule in
