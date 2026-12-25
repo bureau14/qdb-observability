@@ -24,10 +24,14 @@ fail() {
 }
 
 # The commit of this checkout, with "-dirty" behind it when a file that goes
-# into the image was changed or added since.
+# into the image was changed or added since. Packer uploads the whole of files/
+# and node/, so there a file that git ignores counts too, such as a key.
 source_commit() {
   commit=$(git -C "$DIR" rev-parse HEAD) || return 1
-  changes=$(git -C "$DIR" status --porcelain -- . ../common ../../node) || return 1
+  changes=$(
+    git -C "$DIR" status --porcelain --untracked-files=all -- . ../common ../../node &&
+      git -C "$DIR" status --porcelain --untracked-files=all --ignored -- files ../../node
+  ) || return 1
   printf '%s%s\n' "$commit" "${changes:+-dirty}"
 }
 
