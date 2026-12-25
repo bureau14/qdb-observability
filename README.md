@@ -659,7 +659,7 @@ they wait for up to 20 minutes, as after a rotation of the CA.
 
 2. Wait 20 minutes. By then every node has read the new token. A node that
    could not read the secret goes on with the old one, and says so in its
-   journal: `journalctl -u qdb-observability-push-credential`.
+   journal: `sudo journalctl -u qdb-observability-push-credential`.
 3. After a leak, do step 1 a second time. The server accepts no more than two
    tokens, so the leaked one is out now.
 
