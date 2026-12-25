@@ -537,8 +537,9 @@ groups:
           description: >-
             Observed: {{ humanizePercentage $values.A.Value }} of the filesystem is free.
             First check: "Filesystem space available" on the Node dashboard shows how fast it fills up.
-            On the monitoring server, /var/lib/observability holds all metrics and logs: shorten the retention or
-            enlarge the volume.
+            On the monitoring server, /var/lib/observability holds all metrics, and the logs that are not in the bucket
+            yet: shorten the retention of the metrics or enlarge the volume, and look in the journal of loki for failed
+            uploads.
         data:
           - refId: A
             datasourceUid: prometheus
