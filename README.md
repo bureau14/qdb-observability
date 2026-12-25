@@ -584,12 +584,13 @@ What a change does depends on the setting:
   already in the bucket. When it has to be, first attach a policy for the key to
   the role, as for another key in [The bucket](#the-bucket).
 - **The name** must stay as it is. A new `name` in OpenTofu or Terraform
-  replaces the security groups, the role, the push policy, the secrets and a
-  bucket that the deployment created.
-  The old ingest clients group cannot be deleted while nodes carry it, and
-  nodes that know only the old group and the old push secret can no longer
-  push. A new stack name in CloudFormation
-  creates a second, separate deployment.
+  replaces the security groups, the role, the push policy and the secrets. It
+  also tries to replace a bucket that the deployment created. When that holds
+  objects, the `apply` deletes the settings of the bucket and then fails, as
+  with `bucket_name`. The old ingest clients group cannot be deleted while nodes
+  carry it, and nodes that know only the old group and the old push secret can
+  no longer push. A new stack name in CloudFormation creates a second, separate
+  deployment.
 
 None of these changes deletes the data volume. A shorter retention does
 delete what is older than the new limit.
