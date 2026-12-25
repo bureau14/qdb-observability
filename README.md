@@ -57,8 +57,8 @@ nodes what they need through a secret.
 - An existing VPC with a private subnet. What the subnet has to reach
   differs:
   - The image build downloads packages from the Debian mirrors,
-    `apt.grafana.com`, `github.com` and `s3.amazonaws.com`, so it needs a
-    route to the internet, for example a NAT gateway.
+    `apt.grafana.com` and `s3.amazonaws.com`, so it needs a route to the
+    internet, for example a NAT gateway.
   - The running server downloads nothing. It calls S3, Secrets Manager and
     Systems Manager, and SNS when an alert topic is set. A route to the
     internet or VPC endpoints for these services will do.
