@@ -404,7 +404,8 @@ The nodes learn of another CA through the push secret, within 20 minutes.
 Until then they refuse the new certificate, hold their data back and send it
 afterwards. Before you do this with clusters connected, make sure that all of
 them push to the name and not to the address, which your certificate does not
-cover.
+cover, see
+[A new DNS name while clusters are connected](#a-new-dns-name-while-clusters-are-connected).
 
 ### Check that the server is ready
 
@@ -499,7 +500,9 @@ has one policy, which the first command replaces and the second removes as a
 whole. When it has statements of your own, keep them in what you put, and to take
 the denial away put the policy again without it. The push secret needs that before you give the server a certificate of another CA:
 the server has to write the CA there. Until it can, it keeps the old
-certificate, but only until the next boot.
+certificate, but only until the next boot. A new push token or a new CA of the
+server needs it too, see
+[Rotate certificates and credentials](#rotate-certificates-and-credentials).
 
 ### Change a setting
 
@@ -526,7 +529,8 @@ What a change does depends on the setting:
 - **The DNS name** (`dns_name`): a stop and a start. The server's own
   certificate then covers the address and the new name, so nodes that push to
   the address go on. Nodes that push to an earlier name hold their data back
-  until they have the new one as `QDB_OBS_SERVER`.
+  until they have the new one as `QDB_OBS_SERVER`. See
+  [A new DNS name while clusters are connected](#a-new-dns-name-while-clusters-are-connected).
 - **The permissions boundary**: the role changes in place.
 - **The KMS key** and **the availability zone** cannot change, see "Move to
   another zone".
@@ -607,6 +611,124 @@ aws ssm start-session --target "$(aws cloudformation describe-stacks \
 The instance role allows Session Manager and Run Command and no other part
 of Systems Manager: inventory, patching and State Manager associations need
 permissions that it does not have.
+
+### Rotate certificates and credentials
+
+| What                                                                       | When                                      | How                                                           |
+| -------------------------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------- |
+| [The server's certificate](#the-servers-certificate), signed by its own CA | Never by hand                             | The server makes a new one every day                          |
+| [The server's certificate](#the-servers-certificate), your own             | Before it expires                         | A new value in the TLS secret                                 |
+| [The push token](#the-push-token)                                          | After a leak, or as your rules ask        | `server-tls rotate-push`                                      |
+| [The CA of the server](#the-ca-of-the-server)                              | After a leak, or before its ten years end | `server-tls rotate-ca`                                        |
+| The Grafana admin password                                                 | As your rules ask                         | A new value in its secret, see [Sign in](#sign-in-to-grafana) |
+| The QuasarDB monitoring user's key                                         | As your rules ask                         | On the nodes, see [The key on the node](#the-key-on-the-node) |
+
+None of these needs a restart of a node or loses data. Where a node has to
+wait for a new token or CA, it holds its metrics and logs back and sends them
+afterwards.
+
+The commands for the server run in a [shell](#get-a-shell) on it. The two
+`rotate` commands write secrets: when you denied the instance role to do that,
+take the denial away first, see [Sign in to Grafana](#sign-in-to-grafana).
+
+#### The server's certificate
+
+There is nothing to do for a certificate that the server's own CA signed. To
+have a new one at once:
+
+```sh
+sudo systemctl start qdb-observability-tls
+```
+
+[Trust the certificate of the server](#trust-the-certificate-of-the-server)
+shows how to use a certificate of your own. To renew it, put the new one into
+the TLS secret in the same way and run the command above, or wait for the next
+day. When the same CA signed it, the nodes notice nothing. With another CA
+they wait for up to 20 minutes, as after a rotation of the CA.
+
+#### The push token
+
+1. Make a new token:
+
+   ```sh
+   sudo /usr/local/lib/qdb-observability/server-tls rotate-push
+   ```
+
+   From then on the server accepts the new token and the one before it, so no
+   node is refused.
+
+2. Wait 20 minutes. By then every node has read the new token. A node that
+   could not read the secret goes on with the old one, and says so in its
+   journal: `journalctl -u qdb-observability-push-credential`.
+3. After a leak, do step 1 a second time. The server accepts no more than two
+   tokens, so the leaked one is out now.
+
+A node that still has a token from before is refused after the second time. It
+loses nothing until its buffers are full, but its data is missing until it can
+read the secret. The server names the address of such a node:
+
+```sh
+sudo journalctl -u nginx --since '20 minutes ago' | grep may_push=0
+```
+
+Leave 20 minutes between a new token and a new CA, or a certificate of another
+CA. The CA goes to the nodes through the same secret, and that change ends the
+time in which the old token is accepted. If it happens, the nodes wait until
+they have read the secret, and lose nothing.
+
+#### The CA of the server
+
+`openssl x509 -in ca.crt -noout -enddate` shows when the ten years end.
+
+1. Make a new CA:
+
+   ```sh
+   sudo /usr/local/lib/qdb-observability/server-tls rotate-ca
+   ```
+
+   The server puts it into the push secret and uses a certificate of it at
+   once. This also replaces a certificate of your own, and is the way back
+   from one.
+
+2. The nodes refuse the server until they have read the new CA, for up to 20
+   minutes. In that time alerts such as "Host not reporting" fire. To make it
+   shorter, have all nodes read the secret now:
+
+   ```
+   aws ssm send-command --document-name AWS-RunShellScript \
+     --instance-ids <node> <node> \
+     --parameters 'commands=["systemctl start qdb-observability-push-credential"]'
+   ```
+
+3. Get the new `ca.crt` as shown in
+   [Trust the certificate of the server](#trust-the-certificate-of-the-server)
+   and import it into the browsers in place of the old one. After a leak, do
+   not leave the old one in any browser: whoever has its key can still pretend
+   to be any site there.
+
+#### A new DNS name while clusters are connected
+
+A node keeps the address or name that it was deployed with. Only the token and
+the CA reach it by themselves. In this order all of them go on pushing:
+
+1. Make the DNS record. When the server has a certificate of your own, first
+   put one into the TLS secret that covers the old name and the new one.
+2. Set `dns_name` and apply. The certificate that the server's own CA signs
+   covers the address and the new name. An earlier name is no longer in it:
+   nodes that use one wait until step 3.
+3. Give every node the new name as `QDB_OBS_SERVER`, see
+   [At deployment](#at-deployment).
+4. Only then, if you want one, give the server a certificate of your own that
+   covers only the new name.
+
+#### A secret that was made anew
+
+When a deployment had to make a secret again, for example because somebody had
+deleted it, the server fills it at its next boot. The new secret has another
+ARN. For the push secret, give every node the new one as
+`QDB_OBS_PUSH_SECRET_ID`; the policy `push_policy_arn` follows by itself. For
+the TLS secret the server makes a new CA, so steps 2 and 3 of
+[The CA of the server](#the-ca-of-the-server) apply.
 
 ### Protect the data
 
