@@ -1139,6 +1139,45 @@ groups:
               conditions:
                 - evaluator: { type: gt, params: [0] }
 
+      # Mimir and Loki count a failure only when they did not expect it. The time
+      # in "for" is longer than the window, so one failure, which the stores
+      # make good by trying again, does not fire.
+      - uid: qdb-object-storage-failing
+        title: Object storage fails
+        condition: B
+        for: 15m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: critical
+          category: monitoring
+        annotations:
+          summary: "{{ $labels.job }} on {{ $labels.instance }} cannot use the S3 bucket"
+          description: >-
+            Observed: {{ humanize $values.A.Value }} requests to the bucket failed during the last ten minutes. New metrics
+            and logs are still taken and stay on the data volume, which fills up. They would be lost with it.
+            First check: the journal of {{ $labels.job }} on the monitoring server names the error. Then the route to S3,
+            the policy of the bucket, and the rights of the instance role to the bucket and its KMS key.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 900, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                increase((sum by (cluster, instance, job) ({__name__=~"thanos_objstore_bucket_operation_failures_total|loki_objstore_bucket_operation_failures_total", job=~"mimir|loki"})
+                or 0 * max by (cluster, instance, job) (up{job=~"mimir|loki"} == 1))[10m:30s])
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
       # The rules below read the metrics that Alloy reports about itself, on
       # the nodes and on the monitoring server.
       - uid: qdb-metrics-push-failing
