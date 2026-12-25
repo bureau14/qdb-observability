@@ -8,15 +8,21 @@ apiVersion: 1
 prune: true
 
 datasources:
+  # Mimir, which answers the same queries as Prometheus. The name stays, not
+  # only the uid: Grafana looks a datasource up by its name, and could not add
+  # one with a new name while the uid is taken in an older database.
   - name: Prometheus
     uid: prometheus
     type: prometheus
     access: proxy
-    url: http://127.0.0.1:9090
+    url: http://127.0.0.1:9009/prometheus
     isDefault: true
     editable: false
     jsonData:
       httpMethod: POST
+      prometheusType: Mimir
+      # Grafana evaluates the alert rules. Mimir has none to show.
+      manageAlerts: false
       # The interval at which Alloy scrapes on the nodes.
       timeInterval: 15s
 

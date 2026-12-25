@@ -1,5 +1,5 @@
-// Loaded on the monitoring server only: the metrics of Prometheus, Loki and
-// Grafana themselves, and the journal of these, of nginx and of the units that
+// Loaded on the monitoring server only: the metrics of Mimir, Loki and Grafana
+// themselves, and the journal of these, of nginx and of the units that
 // configure them. Uses the destinations that base.alloy of the node component
 // defines.
 
@@ -7,7 +7,7 @@
 // in what a service exposes must not replace it.
 prometheus.scrape "monitoring" {
   targets = [
-    {__address__ = "127.0.0.1:9090", job = "prometheus", instance = sys.env("QDB_OBS_HOST"), cluster = sys.env("QDB_OBS_CLUSTER")},
+    {__address__ = "127.0.0.1:9009", job = "mimir", instance = sys.env("QDB_OBS_HOST"), cluster = sys.env("QDB_OBS_CLUSTER")},
     {__address__ = "127.0.0.1:3100", job = "loki", instance = sys.env("QDB_OBS_HOST"), cluster = sys.env("QDB_OBS_CLUSTER")},
     {__address__ = "127.0.0.1:3000", job = "grafana", instance = sys.env("QDB_OBS_HOST"), cluster = sys.env("QDB_OBS_CLUSTER")},
   ]
@@ -26,7 +26,7 @@ loki.relabel "monitoring" {
 
 loki.source.journal "monitoring" {
   // Several matches on one field mean any of them.
-  matches       = "_SYSTEMD_UNIT=prometheus.service _SYSTEMD_UNIT=loki.service _SYSTEMD_UNIT=grafana-server.service _SYSTEMD_UNIT=nginx.service _SYSTEMD_UNIT=qdb-observability-settings.service _SYSTEMD_UNIT=qdb-observability-tls.service _SYSTEMD_UNIT=qdb-observability-server.service _SYSTEMD_UNIT=qdb-observability-grafana.service _SYSTEMD_UNIT=qdb-observability-grafana-password.service"
+  matches       = "_SYSTEMD_UNIT=mimir.service _SYSTEMD_UNIT=loki.service _SYSTEMD_UNIT=grafana-server.service _SYSTEMD_UNIT=nginx.service _SYSTEMD_UNIT=qdb-observability-settings.service _SYSTEMD_UNIT=qdb-observability-tls.service _SYSTEMD_UNIT=qdb-observability-server.service _SYSTEMD_UNIT=qdb-observability-grafana.service _SYSTEMD_UNIT=qdb-observability-grafana-password.service"
   max_age       = "12h"
   labels        = {source = "monitoring"}
   relabel_rules = loki.relabel.monitoring.rules
