@@ -14,7 +14,7 @@ ExecStart=/usr/local/bin/prometheus \
   --config.file=/run/qdb-observability/server/prometheus.yml \
   --storage.tsdb.path=/var/lib/observability/prometheus \
   --web.enable-remote-write-receiver \
-  --web.listen-address=0.0.0.0:9090
+  --web.listen-address=127.0.0.1:9090
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=5
