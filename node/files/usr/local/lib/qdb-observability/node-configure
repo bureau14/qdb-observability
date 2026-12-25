@@ -4,6 +4,8 @@
 #
 #   node-configure                  at every boot, before both services
 #   node-configure collector-key    before every start of the collector
+#   node-configure push-credential  before every start of Alloy and every 15
+#                                   minutes
 #
 # The settings file is the only input. Whoever deploys the node writes it,
 # for example with cloud-init write_files. See the README for the settings.
@@ -20,6 +22,8 @@ LIB=/usr/local/lib/qdb-observability
 RUN=/run/qdb-observability
 KEY=$RUN/user-security.key
 COLLECTOR_USER=qdbobs
+PUSH=/var/lib/qdb-observability/push
+SYSTEM_CAS=/etc/ssl/certs/ca-certificates.crt
 
 warn() {
   echo "node-configure: $*" >&2
@@ -97,7 +101,7 @@ region_of() {
 # One bounded try: without the limits a route that drops packets holds the
 # call for minutes.
 fetch_secret() {
-  command -v aws >/dev/null || die "QDB_OBS_USER_SECURITY_SECRET_ID needs the aws command"
+  command -v aws >/dev/null || die "reading a secret needs the aws command"
   region=$(region_of "$1")
   AWS_MAX_ATTEMPTS=1 aws secretsmanager get-secret-value --region "$region" --secret-id "$1" \
     --query SecretString --output text --cli-connect-timeout 5 --cli-read-timeout 10 >"$2"
@@ -120,10 +124,16 @@ enable_fragment() {
   ln -s "$1" "$RUN/alloy/$(basename "$1")"
 }
 
+# Without a push secret the names of its two files are empty, and Alloy sends
+# no token. Whether the files exist is not looked at: write_push_credential
+# sees to that before Alloy starts.
 write_alloy_env() {
+  push_secret_id=$(setting QDB_OBS_PUSH_SECRET_ID "")
   cat >"$RUN/alloy.env" <<EOF
 QDB_OBS_REMOTE_WRITE_URL=$remote_write_url
 QDB_OBS_LOKI_URL=$loki_url
+QDB_OBS_PUSH_TOKEN_FILE=${push_secret_id:+$PUSH/token}
+QDB_OBS_PUSH_CA_FILE=${push_secret_id:+$PUSH/ca.crt}
 QDB_OBS_CLUSTER=$(setting QDB_OBS_CLUSTER quasardb)
 QDB_OBS_HOST=$(setting QDB_OBS_HOST "$(hostname)")
 QDB_OBS_COLLECTOR_ADDRESS=$collector_address
@@ -139,6 +149,88 @@ EOF
 let_alloy_read_qdb_logs() {
   getent group qdb >/dev/null || return 0
   id -nG alloy | tr ' ' '\n' | grep -qx qdb || usermod -a -G qdb alloy
+}
+
+# --- the push credential ---------------------------------------------------------
+
+# split_push_secret SECRET_FILE TOKEN_FILE CA_FILE
+# The secret is a JSON object {"token": ..., "ca": ...}: 64 hexadecimal
+# digits, and the certificates to trust as PEM text or an empty text. Any
+# other value is refused, so that a slip in it never replaces files that work.
+split_push_secret() {
+  python3 -c '
+import json, re, ssl, sys
+
+def certificates_load(text):
+    try:
+        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=text)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+try:
+    secret = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    secret = None
+secret = secret if isinstance(secret, dict) else {}
+token, ca = secret.get("token"), secret.get("ca")
+if not isinstance(token, str) or not re.fullmatch("[0-9a-fA-F]{64}", token):
+    sys.exit("node-configure: the push secret must hold a JSON object with a \"token\" of 64 hexadecimal digits")
+if not isinstance(ca, str) or (ca and not certificates_load(ca)):
+    sys.exit("node-configure: the \"ca\" of the push secret must be certificates in PEM form or an empty text")
+open(sys.argv[2], "w").write(token)
+open(sys.argv[3], "w").write(ca)
+' "$1" "$2" "$3"
+}
+
+# fetch_push_credential SECRET_ID DIRECTORY
+# Leaves the files token and ca.crt in DIRECTORY. A server with a certificate
+# of a public CA has an empty "ca": the file is then a copy of the CAs that
+# this host trusts, so the settings of Alloy are the same in both cases.
+fetch_push_credential() {
+  fetch_secret "$1" "$2/secret" &&
+    split_push_secret "$2/secret" "$2/token" "$2/ca.crt" &&
+    { [ -s "$2/ca.crt" ] || cp "$SYSTEM_CAS" "$2/ca.crt"; }
+}
+
+# place_for_alloy FILE DESTINATION
+# Replaces the destination in one step: Alloy reads it at any time. The sync
+# keeps a crash from leaving an empty file behind.
+place_for_alloy() {
+  chown root:alloy "$1"
+  chmod 0640 "$1"
+  sync "$1"
+  mv -f "$1" "$2"
+}
+
+# Alloy reads both files again on every request, so new ones take effect
+# without a restart.
+#
+# The files are on disk and not in /run: a node that boots while the secret
+# cannot be read goes on with what it has. Only a node that never had the
+# files fails here. Alloy then does not start, and systemd tries again.
+#
+# The timer and a start of Alloy can run this at the same time, so every run
+# works in a directory of its own. It is on the filesystem of the
+# destination, which a replacement in one step needs.
+write_push_credential() {
+  secret_id=$(setting QDB_OBS_PUSH_SECRET_ID "")
+  [ -n "$secret_id" ] || return 0
+  install -d -m 0755 "$(dirname "$PUSH")"
+  install -d -o root -g alloy -m 0750 "$PUSH"
+  umask 077
+  new=$(mktemp -d "$PUSH/new.XXXXXX")
+  trap 'rm -rf "$new"' EXIT
+  # A POSIX shell need not run the EXIT trap when a signal ends it.
+  trap 'exit 1' HUP INT TERM
+  if (fetch_push_credential "$secret_id" "$new"); then
+    place_for_alloy "$new/ca.crt" "$PUSH/ca.crt"
+    place_for_alloy "$new/token" "$PUSH/token"
+  elif [ -s "$PUSH/token" ] && [ -s "$PUSH/ca.crt" ]; then
+    warn "cannot use the push secret $secret_id; the token and the CA of an earlier fetch stay"
+  else
+    die "cannot use the push secret $secret_id, and there is no token and CA of an earlier fetch"
+  fi
 }
 
 # --- the monitoring user's key -------------------------------------------------
@@ -196,10 +288,16 @@ EOF
 
 # --- main ------------------------------------------------------------------------
 
-if [ "${1:-}" = collector-key ]; then
-  write_collector_key
-  exit 0
-fi
+case "${1:-}" in
+  collector-key)
+    write_collector_key
+    exit 0
+    ;;
+  push-credential)
+    write_push_credential
+    exit 0
+    ;;
+esac
 
 server=$(setting QDB_OBS_SERVER "")
 remote_write_url=$(setting QDB_OBS_REMOTE_WRITE_URL "${server:+http://$server:9090/api/v1/write}")
