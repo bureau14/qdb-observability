@@ -101,9 +101,14 @@ configure_storage() {
 
   data_directory "$DATA/prometheus" prometheus
   data_directory "$DATA/grafana" grafana
+  store_directory mimir
   store_directory loki
 
   sed "s|@METRICS_RETENTION@|${metrics_days}d|" "$SHARE/prometheus/prometheus.yml" >"$RUN/prometheus.yml"
+  {
+    store_env "$bucket" "$region" 40
+    echo "QDB_OBS_METRICS_RETENTION=${metrics_days}d"
+  } >"$RUN/mimir.env"
   {
     store_env "$bucket" "$region" 20
     echo "QDB_OBS_LOGS_RETENTION=$((logs_days * 24))h"

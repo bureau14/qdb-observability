@@ -1,5 +1,5 @@
 [Unit]
-Description=Limit the instance metadata service to root, Grafana and Loki
+Description=Limit the instance metadata service to root, Grafana, Mimir and Loki
 Documentation=https://github.com/bureau14/qdb-observability
 # Before any network, like nftables.service of Debian, so that no service
 # runs without the rule. The two services that take input from the network and

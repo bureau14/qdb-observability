@@ -1,0 +1,122 @@
+# Mimir as a single process that stores in S3. What is not in the bucket yet is
+# on the data volume. The variables come from the environment file that
+# server-configure writes; mimir.service runs with -config.expand-env=true.
+
+target: all
+# One tenant, which Mimir calls "anonymous".
+multitenancy_enabled: false
+
+server:
+  # Mimir has no authentication. Pushes from other hosts come through nginx.
+  http_listen_address: 127.0.0.1
+  http_listen_port: 9009
+  # Only this process talks gRPC to itself.
+  grpc_listen_address: 127.0.0.1
+  grpc_listen_port: 9095
+  log_level: warn
+
+usage_stats:
+  enabled: false
+
+activity_tracker:
+  filepath: ${QDB_OBS_STORES}/mimir/activity.log
+
+# Every ring is in memory: there is one process. The default finds others over
+# a gossip port that is open to the network.
+distributor:
+  ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: inmemory
+
+# There are no rules here, but Mimir does not start unless it can write to
+# this directory, and the default is below the working directory.
+ruler:
+  rule_path: ${QDB_OBS_STORES}/mimir/ruler
+
+ingester:
+  ring:
+    instance_addr: 127.0.0.1
+    replication_factor: 1
+    min_ready_duration: 0s
+    kvstore:
+      store: inmemory
+
+querier:
+  # The default asks S3 only for data older than 12 hours. A server that starts
+  # with an empty volume has nothing else to ask.
+  query_store_after: 0s
+  ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: inmemory
+
+frontend:
+  address: 127.0.0.1
+
+store_gateway:
+  sharding_ring:
+    instance_addr: 127.0.0.1
+    replication_factor: 1
+    kvstore:
+      store: inmemory
+
+compactor:
+  data_dir: ${QDB_OBS_STORES}/mimir/compactor
+  # This also writes the index of the bucket, which every query reads. The
+  # default is 15 minutes.
+  cleanup_interval: 1m
+  sharding_ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: inmemory
+
+blocks_storage:
+  backend: s3
+  storage_prefix: mimir
+  # No keys: Mimir takes the credentials of the instance role.
+  s3:
+    bucket_name: ${QDB_OBS_BUCKET}
+    region: ${QDB_OBS_REGION}
+    endpoint: s3.${QDB_OBS_REGION}.amazonaws.com
+  tsdb:
+    dir: ${QDB_OBS_STORES}/mimir/tsdb
+    # A block is cut and uploaded when the samples in memory span one and a half
+    # times this. That bounds what is lost with the data volume: about an hour
+    # and a half, and three hours with the default of 2h. Mimir calls the
+    # setting experimental, so look at it at every upgrade.
+    block_ranges_period: [1h]
+    # How long a block stays on the volume after its upload.
+    retention_period: 4h
+    # A planned stop leaves nothing behind that only the volume holds.
+    flush_blocks_on_shutdown: true
+  bucket_store:
+    sync_dir: ${QDB_OBS_STORES}/mimir/tsdb-sync
+    sync_interval: 1m
+    # The default hides blocks younger than 10 hours.
+    ignore_blocks_within: 0s
+    # Every query first looks at the index of the bucket. With the default of
+    # 1h all of them fail, also those for recent data, once S3 or the server
+    # was away for longer than that.
+    bucket_index:
+      max_stale_period: 24h
+    # Both caches default to 1 GiB, half the memory of the default server.
+    index_cache:
+      inmemory:
+        max_size_bytes: 134217728
+    series_hash_cache_max_size_bytes: 33554432
+
+limits:
+  # Mimir deletes what is older. No lifecycle rule of the bucket does.
+  compactor_blocks_retention_period: ${QDB_OBS_METRICS_RETENTION}
+  # A node that was cut off sends what it buffered once it is back, while the
+  # other nodes are already ahead. Alloy buffers for about two hours. A sample
+  # older than this window is refused and lost.
+  out_of_order_time_window: 3h
+  # A sample of one more series than this is refused and lost. More do not fit
+  # into 4 GiB beside Loki and Grafana.
+  max_global_series_per_user: 300000
+  # Samples per second. Above it Alloy has to wait and try again. The burst is
+  # for nodes that catch up.
+  ingestion_rate: 100000
+  ingestion_burst_size: 1000000

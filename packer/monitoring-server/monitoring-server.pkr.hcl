@@ -103,6 +103,12 @@ variable "grafana_version" {
   description = "Version of the grafana package."
 }
 
+variable "mimir_version" {
+  type        = string
+  default     = "3.2.7"
+  description = "Version of the mimir package. Read the release notes before a change: the server relies on the classic architecture and on the experimental setting block_ranges_period."
+}
+
 variable "loki_version" {
   type        = string
   default     = "3.7.11"
@@ -248,6 +254,7 @@ build {
     environment_vars = [
       "DEB_ARCH=${var.architecture}",
       "GRAFANA_VERSION=${var.grafana_version}",
+      "MIMIR_VERSION=${var.mimir_version}",
       "LOKI_VERSION=${var.loki_version}",
       "ALLOY_VERSION=${var.alloy_version}",
       "PROMETHEUS_VERSION=${var.prometheus_version}",
