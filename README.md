@@ -40,8 +40,8 @@ nodes what they need through a secret.
 | `packer/monitoring-server/`             | The image of the monitoring server                                      |
 | `node/`                                 | The node component: what a QuasarDB image installs to become observable |
 | `terraform/modules/monitoring-server/`  | Deployment of the server as a Terraform / OpenTofu module               |
-| `terraform/examples/monitoring-server/` | A small root that calls the module                                      |
-| `cloudformation/`                       | The same deployment as a CloudFormation template                        |
+| `terraform/examples/monitoring-server/` | A small root that calls the module. Two roots beside it add a cluster   |
+| `cloudformation/`                       | The same as a CloudFormation template, and a stack that plugs into it   |
 | `verify/`                               | Checks to run against a deployed server                                 |
 | `fixtures/`                             | Test fixtures: example QuasarDB images and their deployment             |
 
@@ -209,7 +209,7 @@ the directory; use the module from your own root to store it elsewhere:
 
 ```hcl
 module "monitoring_server" {
-  source = "github.com/bureau14/qdb-observability//terraform/modules/monitoring-server"
+  source = "github.com/bureau14/qdb-observability//terraform/modules/monitoring-server?ref=master"
 
   vpc_id    = "vpc-xxxxxxxxxxxxxxxxx"
   subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
@@ -242,7 +242,8 @@ A root shows only the outputs that it declares itself, and the commands
 below need these five. For a cluster in a root of its own, declare `ingest`
 too, see [At deployment](#at-deployment). The example root declares all of them.
 [The module's README](terraform/modules/monitoring-server/README.md) lists
-its inputs and outputs.
+its inputs and outputs. It also has the whole way from the image to the first
+sign-in with a root of your own, and shows how to stay on one version.
 
 The plan fails, before anything is changed, when the subnet is not in the
 VPC, is in another zone than the data volume or assigns public addresses,
@@ -352,6 +353,48 @@ has public parameters in every region. This lists their names:
 aws ssm get-parameters-by-path --path /aws/service/ami-amazon-linux-latest \
   --query 'Parameters[].Name'
 ```
+
+#### As a nested stack
+
+A template of your own can contain the server as a nested stack:
+
+```yaml
+Parameters:
+  ServerImage:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /qdb/observability/server/ami-id
+
+Resources:
+  Monitoring:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      # The path from your template to a checkout of this repository.
+      TemplateURL: qdb-observability/cloudformation/monitoring-server.yaml
+      Parameters:
+        ServerVpcId: vpc-xxxxxxxxxxxxxxxxx
+        ServerSubnetId: subnet-xxxxxxxxxxxxxxxxx
+        ServerAvailabilityZone: us-east-1a
+        ServerUiIngressCidr: 10.0.0.10/32
+        ServerAmiId: !Ref ServerImage
+```
+
+`aws cloudformation package --s3-bucket <bucket>` uploads the nested template
+and writes one that you can deploy. Four things differ:
+
+- Your template reads the SSM parameter and hands the id down, as above. AWS
+  does not say whether an update of the outer stack reads a parameter of the
+  nested one again.
+- Give a cluster in the same template its values with
+  `!GetAtt Monitoring.Outputs.PushSecretArn` and the like, and not with the
+  exports. CloudFormation makes up the name of the nested stack, and the names
+  of the exports start with it. A stack elsewhere that has to import a value
+  needs an export of your own template.
+- What this README says about changes holds for the outer stack: a build also
+  affects its next update, and a new image takes two updates. For those, make
+  `ServerInstanceEnabled` a parameter of your template.
+- The commands below read the outputs of the server's stack. Give the outer
+  stack outputs with the same names, or use the name of the nested stack, which
+  the outer one shows among its resources.
 
 ### Settings
 
@@ -1685,6 +1728,18 @@ cluster the name of the server's stack as a parameter, here
 Fn::ImportValue: !Sub "${MonitoringStackName}-PushSecretArn"
 ```
 
+Three examples show it whole:
+
+- [`terraform/examples/server-and-cluster`](terraform/examples/server-and-cluster/main.tf):
+  the server and a cluster in one root.
+- [`terraform/examples/cluster-from-remote-state`](terraform/examples/cluster-from-remote-state/main.tf):
+  a cluster in a root of its own, which reads the state of the server.
+- [`cloudformation/examples/consumer.yaml`](cloudformation/examples/consumer.yaml):
+  a stack with one node, which takes the name of the server's stack. A comment
+  in it has the two rules for a node without the server's group.
+
+Remove a cluster before the server, see [Remove](#remove).
+
 The settings file, written with cloud-init:
 
 ```yaml
@@ -2220,6 +2275,11 @@ the `.example` variable file first and fill it in.
    export AWS_REGION=us-east-1
    (cd fixtures/opentofu/cluster && tofu init && tofu apply)
    ```
+
+   Two example roots take `ingest` from the server without a copy:
+   `terraform/examples/cluster-from-remote-state` in place of this step, and
+   `terraform/examples/server-and-cluster` in place of steps 3 and 4, without
+   the alert topic. Run them, and later `tofu destroy`, in their own directory.
 
    **Warning:** the database is on the root volumes of the nodes. A later
    `apply` that changes an image, the name, the node count, the server's
