@@ -896,7 +896,10 @@ runs goes on writing into its bucket, once more when it stops:
 
 When the bucket still holds objects, step 4 fails at the bucket, and the data
 volume and the secrets are gone all the same. Empty the bucket and repeat
-step 4.
+step 4. After a failed `tofu destroy` the bucket has also lost its settings: the
+encryption with your key, the block on public access, the rule for unfinished
+uploads and the policy that refuses plain HTTP. If you decide to keep it after
+all, set them again. With CloudFormation the bucket still has them.
 
 **To keep a bucket that the deployment created**, leave out step 3. With
 OpenTofu or Terraform, take the bucket and its settings out of the state before
