@@ -364,7 +364,8 @@ Delete the file, and run `sudo systemctl start qdb-observability-tls` on the
 server or wait for the next day. The server looks at the secret at every boot
 and once a day, so a renewed certificate needs the same two steps and no
 restart. A certificate that does not fit its key is refused and the old one
-stays. One that has expired, that covers neither the name nor the address, or
+stays until the next boot. The server keeps no certificate on its disk, so
+after a boot nginx does not start until the secret is right. One that has expired, that covers neither the name nor the address, or
 that its `ca_certificate` did not sign is used, with a warning in the journal:
 
 ```
@@ -438,8 +439,10 @@ The server reads the secret at every start. On its first boot Grafana waits
 until the password is stored in the secret: the boot itself completes, the
 server tries again every half minute, and Grafana starts once it succeeds.
 Later, when the secret cannot be read within a minute, Grafana starts with
-the password it has.
-Prometheus and Loki never wait for the secret.
+the password it has. nginx has no such way out: at every boot it needs the TLS
+secret and the push secret, and until they can be read nobody reaches Grafana
+and no node can push.
+Prometheus and Loki never wait for a secret.
 
 The instance role can read the current value of the secret, not an earlier
 one, and can write a new value. Only the first boot writes. The permission
@@ -464,8 +467,8 @@ aws secretsmanager put-resource-policy --secret-id <secret ARN> \
 Do this only when the secret has a value: until then Grafana or nginx waits.
 `aws secretsmanager delete-resource-policy` takes the denial away again. The
 push secret needs that before you give the server a certificate of another CA:
-the server has to write the CA there, and keeps the old certificate until it
-can.
+the server has to write the CA there. Until it can, it keeps the old
+certificate, but only until the next boot.
 
 ### Change a setting
 
