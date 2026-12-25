@@ -8,7 +8,7 @@ variable "region" {
 ## Identity
 
 variable "name" {
-  description = "Name of this monitoring server. It prefixes every Name tag and is the name the server reports about itself. Do not change it after the first apply: a new name replaces the security groups, the secrets, the push policy and the IAM role."
+  description = "Name of this monitoring server. It prefixes every Name tag and is the name the server reports about itself. Do not change it after the first apply: a new name replaces the security groups, the secrets, the bucket, the push policy and the IAM role."
   type        = string
 }
 
@@ -32,7 +32,7 @@ variable "instance_type" {
 }
 
 variable "instance_enabled" {
-  description = "Whether the instance and its volume attachment exist. When false, everything else stays: data volume, network interface, secrets, security groups, push policy and IAM role."
+  description = "Whether the instance and its volume attachment exist. When false, everything else stays: data volume, bucket, network interface, secrets, security groups, push policy and IAM role."
   type        = bool
   default     = true
 }
@@ -87,6 +87,12 @@ variable "data_volume_throughput_mibps" {
   default     = 125
 }
 
+variable "bucket_name" {
+  description = "Name of an existing S3 bucket for metrics and logs, in the region of the server. No other running monitoring server may use it: two would show and delete each other's data. The deployment changes no setting of it. Leave empty to have a bucket created."
+  type        = string
+  default     = ""
+}
+
 variable "metrics_retention_days" {
   description = "Number of days the server keeps metrics, from 1 to 3650."
   type        = number
@@ -134,7 +140,7 @@ variable "ingest_ingress_prefix_list_id" {
 ## Encryption and permissions
 
 variable "kms_key_arn" {
-  description = "ARN of a customer managed KMS key that encrypts the data volume, the root volume and the secrets. Leave empty for the default keys of the account. Decide before the first apply: the data volume cannot change its key. The key policy must allow the server role, the roles of the nodes and whoever deploys to use the key."
+  description = "ARN of a customer managed KMS key that encrypts the data volume, the root volume, the secrets and the bucket that the deployment creates. Leave empty for the default keys of the account. Decide before the first apply: the data volume cannot change its key. The key policy must allow the server role, the roles of the nodes and whoever deploys to use the key."
   type        = string
   default     = ""
 }
