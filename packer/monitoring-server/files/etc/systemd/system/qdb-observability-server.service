@@ -1,18 +1,14 @@
 [Unit]
 Description=Apply the monitoring server settings for storage and retention
 Documentation=https://github.com/bureau14/qdb-observability
-Requires=var-lib-observability.mount
-After=var-lib-observability.mount cloud-config.service network-online.target
+Requires=var-lib-observability.mount qdb-observability-settings.service
+After=var-lib-observability.mount qdb-observability-settings.service network-online.target
 Wants=network-online.target
 Before=prometheus.service loki.service qdb-observability-grafana.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# cloud-init writes the settings file once per instance. Writing it again at
-# every boot makes a changed setting take effect after a stop and a start,
-# under Terraform and CloudFormation alike.
-ExecStartPre=/usr/bin/cloud-init single --name write_files --frequency always
 ExecStart=/usr/local/lib/qdb-observability/server-configure storage
 
 [Install]
