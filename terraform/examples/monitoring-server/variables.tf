@@ -10,6 +10,7 @@ variable "region" {
 variable "name" {
   description = "Name of this monitoring server. It prefixes every Name tag and is the name the server reports about itself. Do not change it after the first apply: a new name replaces the security groups, the secrets, the push policy and the IAM role, and the apply fails at a bucket that the deployment created and that holds objects, after it deleted most settings of that bucket."
   type        = string
+  default     = "qdb-observability"
 }
 
 variable "tags" {
@@ -20,9 +21,16 @@ variable "tags" {
 
 ## Instance
 
-variable "ami_id" {
-  description = "ID of the monitoring server AMI built from this repository."
+variable "ami_ssm_parameter_name" {
+  description = "Name of the SSM parameter that holds the ID of the monitoring server AMI. The default is the one that build.sh writes, so an apply after a build replaces the instance. It is not read when ami_id is set."
   type        = string
+  default     = "/qdb/observability/server/ami-id"
+}
+
+variable "ami_id" {
+  description = "ID of a monitoring server AMI built from this repository, to use that one and not the last one built. Leave empty to take the ID from ami_ssm_parameter_name."
+  type        = string
+  default     = ""
 }
 
 variable "instance_type" {
