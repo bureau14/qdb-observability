@@ -538,6 +538,16 @@ data "aws_iam_policy_document" "server" {
     }
   }
 
+  # Mimir has no authentication, and one request to it from any process on the
+  # server marks all metrics for deletion. It does so by writing this object,
+  # which nothing else needs: the retention works without it.
+  statement {
+    sid       = "DenyDeletionOfAllMetrics"
+    effect    = "Deny"
+    actions   = ["s3:PutObject"]
+    resources = ["${local.bucket_arn}/mimir/*/markers/tenant-deletion-mark.json"]
+  }
+
   # S3 uses the key in the name of the caller. The condition limits the role to
   # that.
   dynamic "statement" {
