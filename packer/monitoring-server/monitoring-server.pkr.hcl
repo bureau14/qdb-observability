@@ -86,6 +86,12 @@ variable "asset_type" {
   description = "Value of the QdbAssetType tag."
 }
 
+variable "git_commit" {
+  type        = string
+  default     = "unknown"
+  description = "Value of the GitCommit tag: the commit of this repository that the image is built from. build.sh sets it."
+}
+
 variable "root_volume_size_gb" {
   type        = number
   default     = 16
@@ -189,12 +195,14 @@ source "amazon-ebs" "monitoring_server" {
   tags = {
     Name          = local.ami_name
     QdbAssetType  = var.asset_type
+    GitCommit     = var.git_commit
     SourceAmiId   = "{{ .SourceAMI }}"
     SourceAmiName = "{{ .SourceAMIName }}"
   }
   snapshot_tags = {
     Name         = local.ami_name
     QdbAssetType = var.asset_type
+    GitCommit    = var.git_commit
   }
   run_tags        = local.build_tags
   run_volume_tags = local.build_tags
