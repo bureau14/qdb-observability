@@ -254,7 +254,7 @@ variable "ingest_ingress_prefix_list_id" {
 ## Encryption and permissions
 
 variable "kms_key_arn" {
-  description = "ARN of a customer managed KMS key that encrypts the data volume, the root volume and the secrets. Leave empty for the default keys of the account. Decide before the first apply: the data volume cannot change its key. The key policy must allow the server role and whoever deploys to use the key."
+  description = "ARN of a customer managed KMS key that encrypts the data volume, the root volume and the secrets. Leave empty for the default keys of the account. Decide before the first apply: the data volume cannot change its key. The key policy must allow the server role, the roles of the nodes and whoever deploys to use the key."
   type        = string
   default     = ""
   nullable    = false
