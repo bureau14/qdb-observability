@@ -8,7 +8,7 @@
 The password is read from its file or from the environment variable
 GRAFANA_PASSWORD. The CA file is the certificate in the push secret; leave it
 out for a server whose certificate this host trusts by itself. Only the
-Grafana port has to be reachable: Prometheus and Loki are queried through
+Grafana port has to be reachable: Mimir and Loki are queried through
 Grafana's datasource proxy.
 
 Prints one line per check. The same command is run against a server deployed
@@ -44,8 +44,9 @@ IMAGE_FILES = pathlib.Path(__file__).resolve().parent.parent / "packer/monitorin
 RULES_FILE = IMAGE_FILES / "etc/grafana/provisioning/alerting/rules.yaml"
 DASHBOARD_FILES = IMAGE_FILES / "usr/local/share/qdb-observability/dashboards"
 
+# The datasource "prometheus" is Mimir.
 DATASOURCE_UIDS = ["prometheus", "loki"]
-SERVER_JOBS = ["node", "prometheus", "loki", "grafana"]
+SERVER_JOBS = ["node", "mimir", "loki", "grafana"]
 SERVER_LOG_SOURCE = "monitoring"
 QDBD_LOG_SOURCES = ["qdbd", "rocksdb"]
 REST_LOG_SOURCE = "qdb_rest"
@@ -56,7 +57,7 @@ SNS_TOPIC_ARN = re.compile(r"arn:aws[a-z-]*:sns:[a-z0-9-]+:\d{12}:(?P<topic>[\w-
 NODE_SCRAPE_S = 15
 SERVER_SCRAPE_S = 30
 # A sender that missed this many scrapes in a row counts as stopped.
-# Prometheus alone would show its last sample for five minutes.
+# A plain query would show its last sample for five minutes.
 MISSED_SCRAPES = 4
 
 # A line whose time was not parsed gets the time of its arrival, which is

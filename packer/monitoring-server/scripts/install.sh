@@ -1,16 +1,14 @@
 #!/bin/bash
-# Installs the monitoring server: nginx, Prometheus, Mimir, Loki, Grafana, the
-# node component for the server's own metrics and logs, and the files/ tree.
+# Installs the monitoring server: nginx, Mimir, Loki, Grafana, the node
+# component for the server's own metrics and logs, and the files/ tree.
 # Enables the services and starts none of them: they need the settings and
 # the data volume that only a deployment provides.
 #
-# Environment: DEB_ARCH, GRAFANA_VERSION, MIMIR_VERSION, LOKI_VERSION,
-# PROMETHEUS_VERSION, PROMETHEUS_SHA256, ALLOY_VERSION.
+# Environment: GRAFANA_VERSION, MIMIR_VERSION, LOKI_VERSION, ALLOY_VERSION.
 
 set -euo pipefail
 
-: "${DEB_ARCH:?}" "${GRAFANA_VERSION:?}" "${MIMIR_VERSION:?}" "${LOKI_VERSION:?}"
-: "${PROMETHEUS_VERSION:?}" "${PROMETHEUS_SHA256:?}" "${ALLOY_VERSION:?}"
+: "${GRAFANA_VERSION:?}" "${MIMIR_VERSION:?}" "${LOKI_VERSION:?}" "${ALLOY_VERSION:?}"
 
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_SUSPEND=1
@@ -53,18 +51,6 @@ install_grafana_and_stores() {
   rm -rf /tmp/loki
 }
 
-install_prometheus() {
-  n="prometheus-$PROMETHEUS_VERSION.linux-$DEB_ARCH"
-  d=$(mktemp -d)
-  curl -fsSL -o "$d/$n.tar.gz" \
-    "https://github.com/prometheus/prometheus/releases/download/v$PROMETHEUS_VERSION/$n.tar.gz"
-  echo "$PROMETHEUS_SHA256  $d/$n.tar.gz" | sha256sum --check --quiet
-  tar -xzf "$d/$n.tar.gz" -C "$d"
-  install -o root -g root -m 0755 "$d/$n/prometheus" "$d/$n/promtool" /usr/local/bin/
-  rm -rf "$d"
-  useradd --system --no-create-home --shell /usr/sbin/nologin prometheus
-}
-
 # install_file PATH
 # PATH is relative to files/ and to the root of the target filesystem. A .sh
 # file in LIB is sourced by the commands beside it and is no command itself.
@@ -101,14 +87,13 @@ check_metadata_rule() {
 enable_services() {
   systemctl daemon-reload
   systemctl enable qdb-observability-metadata-access.service
-  systemctl enable qdb-observability-server.service prometheus.service mimir.service loki.service grafana-server.service
+  systemctl enable qdb-observability-server.service mimir.service loki.service grafana-server.service
   systemctl enable qdb-observability-tls.service qdb-observability-tls.timer
 }
 
 install_packages
 install_node_component
 install_grafana_and_stores
-install_prometheus
 install_files
 install_device_timeout
 check_metadata_rule

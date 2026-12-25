@@ -43,8 +43,9 @@ from typing import NamedTuple
 ALLOY_ENV = pathlib.Path("/run/qdb-observability/alloy.env")
 
 UI_PORT = 443
-# Grafana, Loki, Mimir, Prometheus, the gRPC ports of Mimir and Loki, Alloy.
-CLOSED_PORTS = [3000, 3100, 9009, 9090, 9095, 9096, 12345]
+# Grafana, Loki, Mimir, the gRPC ports of Mimir and Loki, Alloy. Port 9090 is
+# that of Prometheus, which earlier images had.
+CLOSED_PORTS = [3000, 3100, 9009, 9095, 9096, 12345, 9090]
 
 TIMEOUT_S = 10
 
@@ -78,8 +79,7 @@ METRICS_PUSH = Push(
     },
     # No bytes, compressed with snappy: the length 0.
     body=b"\x00",
-    # Mimir and Prometheus.
-    answers=(200, 204),
+    answers=(200,),
     encoded_path="/api%2Fv1/pu%73h",
 )
 
@@ -99,15 +99,18 @@ PUSHES = [METRICS_PUSH, LOGS_PUSH]
 # handed the whole text could resolve it to the path at its end.
 FRAGMENT = "#/../../../../metrics"
 
-# What the stores serve besides the pushes: queries, a remote read, the
-# receiver under its own name, operations and their own metrics.
+# What the stores serve besides the pushes: queries, a remote read, another
+# way to push, operations and their own metrics. Two are paths of Prometheus,
+# which nothing here serves any more.
 CLOSED_PATHS = [
     "/prometheus/api/v1/query?query=up",
+    "/prometheus/api/v1/read",
     "/api/v1/query?query=up",
-    "/api/v1/read",
     "/api/v1/write",
+    "/otlp/v1/metrics",
     "/loki/api/v1/query_range?query=%7Bsource%3D%22qdbd%22%7D",
     "/flush",
+    "/ingester/flush",
     "/ingester/shutdown",
     "/metrics",
 ]

@@ -537,9 +537,9 @@ groups:
           description: >-
             Observed: {{ humanizePercentage $values.A.Value }} of the filesystem is free.
             First check: "Filesystem space available" on the Node dashboard shows how fast it fills up.
-            On the monitoring server, /var/lib/observability holds all metrics, and the logs that are not in the bucket
-            yet: shorten the retention of the metrics or enlarge the volume, and look in the journal of loki for failed
-            uploads.
+            On the monitoring server, /var/lib/observability holds the Grafana database, the metrics of the last hours, and
+            what is not in the bucket yet: look in the journals of mimir and loki for failed uploads, or enlarge the
+            volume. A shorter retention frees nothing there.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -975,8 +975,8 @@ groups:
               refId: A
               instant: true
               expr: >-
-                max by (cluster, instance, job) (last_over_time(up{job=~"prometheus|loki|grafana"}[2m]))
-                or 0 * group by (cluster, instance, job) (present_over_time(up{job=~"prometheus|loki|grafana"}[1d]))
+                max by (cluster, instance, job) (last_over_time(up{job=~"mimir|loki|grafana"}[2m]))
+                or 0 * group by (cluster, instance, job) (present_over_time(up{job=~"mimir|loki|grafana"}[1d]))
           - refId: B
             datasourceUid: __expr__
             model:
@@ -1154,9 +1154,10 @@ groups:
         annotations:
           summary: "Host {{ $labels.instance }} of cluster {{ $labels.cluster }} loses metrics"
           description: >-
-            Observed: {{ humanize $values.A.Value }} samples lost during the last five minutes: Prometheus refused them, or
+            Observed: {{ humanize $values.A.Value }} samples lost during the last five minutes: Mimir refused them, or
             Alloy dropped them before it sent them.
-            First check: the journal of the alloy service on this host quotes the answer of Prometheus.
+            First check: the journal of the alloy service on this host quotes the answer of Mimir. It names the limit when
+            the server holds too many series.
         data:
           - refId: A
             datasourceUid: prometheus
