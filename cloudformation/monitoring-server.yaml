@@ -1137,6 +1137,8 @@ Outputs:
   BucketName:
     Description: Name of the S3 bucket for metrics and logs, created or passed in.
     Value: !If [CreatesBucket, !Ref ServerBucket, !Ref ServerBucketName]
+    Export:
+      Name: !Sub "${AWS::StackName}-BucketName"
 
   IamRoleName:
     Description: Name of the IAM role of the server.
