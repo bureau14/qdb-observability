@@ -494,7 +494,7 @@ get a shell on the instance and look at:
 
 ```
 systemctl --failed
-journalctl -b -u 'qdb-observability-*'
+sudo journalctl -b -u 'qdb-observability-*'
 ```
 
 Two causes are likely. Without a route to Secrets Manager, nginx waits for its
@@ -505,7 +505,7 @@ with status 502, and the instance needs a restart once the volume is attached.
 
 When Grafana answers but shows no logs, Loki may not reach its bucket, or may
 not be allowed to use it. It then stops and starts again and again, and
-`journalctl -b -u loki` names the error of S3.
+`sudo journalctl -b -u loki` names the error of S3.
 
 When Session Manager cannot reach the instance either, look at the route from
 the subnet to the AWS APIs first.
