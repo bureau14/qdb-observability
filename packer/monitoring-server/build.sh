@@ -13,7 +13,7 @@
 
 set -euo pipefail
 
-DIR=$(cd "$(dirname "$0")" && pwd)
+DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 MANIFEST=$DIR/packer-manifest.json
 PARAMETER=/qdb/observability/server/ami-id
 REGION=${AWS_REGION:-${AWS_DEFAULT_REGION:-}}
