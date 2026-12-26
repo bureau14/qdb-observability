@@ -334,6 +334,11 @@ changes nothing on it. What it needs:
 - With versioning, a rule deletes old versions and expired delete markers.
   Otherwise everything that the server deletes stays, and costs money.
 - A rule removes unfinished uploads, as in a bucket that the deployment makes.
+- Nothing moves objects to an archive: no lifecycle rule to Glacier Flexible
+  Retrieval or Glacier Deep Archive, and no archive tier of Intelligent-Tiering.
+  The server cannot read an archived object.
+- Its policy does not demand encryption headers. The server sends none, and
+  leaves the encryption to the default of the bucket.
 - When it is encrypted with a customer managed key, the instance role can use
   that key. The role has the right for `kms_key_arn` only. For another key,
   attach a policy with `kms:Decrypt` and `kms:GenerateDataKey` to the role
@@ -341,6 +346,16 @@ changes nothing on it. What it needs:
 
 The server can read and change only what is below `mimir/` and `loki/`, but it
 can list the names of all objects in the bucket. A bucket of its own is best.
+
+Neither tool notices a bucket that does not exist or that belongs to somebody
+else. So check the name before you deploy, with the credentials of the account
+that gets the server. This fails unless the bucket is in that account, and
+prints its region as `BucketRegion`:
+
+```
+aws s3api head-bucket --bucket <bucket> --expected-bucket-owner \
+  "$(aws sts get-caller-identity --query Account --output text)"
+```
 
 Give the VPC a gateway endpoint for S3 and add it to the route table of the
 subnet. It costs nothing, and the traffic to the bucket then does not go
