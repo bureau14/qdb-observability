@@ -639,7 +639,7 @@ There is nothing to do for a certificate that the server's own CA signed. To
 have a new one at once:
 
 ```sh
-sudo systemctl start qdb-observability-tls
+sudo systemctl restart qdb-observability-tls
 ```
 
 [Trust the certificate of the server](#trust-the-certificate-of-the-server)
