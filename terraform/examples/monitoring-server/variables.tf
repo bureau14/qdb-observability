@@ -8,7 +8,7 @@ variable "region" {
 ## Identity
 
 variable "name" {
-  description = "Name of this monitoring server. It prefixes every Name tag and is the name the server reports about itself. Do not change it after the first apply: a new name replaces the security groups, the secrets, the push policy and the IAM role, and the apply fails at a bucket that the deployment created and that holds objects, after it deleted the settings of that bucket."
+  description = "Name of this monitoring server. It prefixes every Name tag and is the name the server reports about itself. Do not change it after the first apply: a new name replaces the security groups, the secrets, the push policy and the IAM role, and the apply fails at a bucket that the deployment created and that holds objects, after it deleted most settings of that bucket."
   type        = string
 }
 
