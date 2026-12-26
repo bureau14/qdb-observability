@@ -225,17 +225,32 @@ new_push_secret() {
 
 # token_in PUSH_SECRET
 # The token goes into the configuration of nginx, so nothing but hexadecimal
-# digits is let through.
+# digits is let through. The rule is that of node-configure, so the server
+# never accepts a token that a node refuses to read.
 token_in() {
-  t=$(printf '%s' "$1" | field token) || return 1
-  case "$t" in
-    *[!0-9a-fA-F]*) t='' ;;
-  esac
-  if [ "${#t}" -ne 64 ]; then
-    warn "the push secret must hold a \"token\" of 64 hexadecimal digits"
-    return 1
-  fi
-  printf '%s\n' "$t" | tr 'A-F' 'a-f'
+  printf '%s' "$1" | python3 -c '
+import json, re, sys
+try:
+    secret = json.load(sys.stdin)
+except ValueError:
+    secret = None
+token = secret.get("token") if isinstance(secret, dict) else None
+if not isinstance(token, str) or not re.fullmatch("[0-9a-fA-F]{64}", token):
+    sys.exit("server-tls: the push secret must hold a JSON object with a \"token\" of 64 hexadecimal digits")
+print(token.lower())
+'
+}
+
+# has_ca PUSH_SECRET
+# Whether the secret gives the nodes the CA in $WORK/ca.crt. One without the
+# field "ca" does not, also when the CA is a public one and the file is empty:
+# a node refuses such a secret.
+has_ca() {
+  printf '%s' "$1" | python3 -c '
+import json, sys
+with open(sys.argv[1], newline="") as f:
+    sys.exit(json.load(sys.stdin).get("ca") != f.read())
+' "$WORK/ca.crt"
 }
 
 # publish_ca PUSH_SECRET
@@ -243,8 +258,7 @@ token_in() {
 # version is written only when the CA differs: the server accepts the tokens
 # of two versions, so a needless one would shut a node with an old token out.
 publish_ca() {
-  printf '%s' "$1" | field ca >"$WORK/published-ca.crt" || die "cannot use the secret $push_secret_id"
-  if cmp -s "$WORK/published-ca.crt" "$WORK/ca.crt"; then return 0; fi
+  if has_ca "$1"; then return 0; fi
   printf '%s' "$1" | field token >"$WORK/token"
   json_of token="$WORK/token" ca="$WORK/ca.crt" >"$WORK/push.json"
   write_secret "$push_secret_id" "$WORK/push.json" || die "cannot publish the CA in the secret $push_secret_id"
