@@ -86,9 +86,11 @@ blocks_storage:
   tsdb:
     dir: ${QDB_OBS_STORES}/mimir/tsdb
     # A block is cut and uploaded when the samples in memory span one and a half
-    # times this. That bounds what is lost with the data volume: about an hour
-    # and a half, and three hours with the default of 2h. Mimir calls the
-    # setting experimental, so look at it at every upgrade.
+    # times this. While the uploads work, that bounds what is lost with the data
+    # volume: what arrived in about an hour and a half (measured: 1 h 29 min),
+    # and in three hours with the default of 2h.
+    # Mimir calls the setting experimental, so look at it at every upgrade. The
+    # README names the fallback.
     block_ranges_period: [1h]
     # How long a block stays on the volume after its upload. Longer than
     # max_stale_period below: a query finds a block in the bucket only through

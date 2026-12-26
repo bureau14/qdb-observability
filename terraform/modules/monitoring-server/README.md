@@ -58,9 +58,12 @@ value is known at plan time, and the server then waits for the bucket.
 
 ## Bucket
 
-The bucket holds the metrics and the logs. Those of the last hour or so are on
-the data volume only, until the server uploads them. The README of the
-repository says [what a bucket of your own needs](../../../README.md#the-bucket). A `destroy`
+The bucket holds the metrics and the logs. The newest, up to about an hour and a
+half of them, are on the data volume only, until the server uploads them. While
+the bucket is out of reach it is everything since the outage began. The README of
+the repository says
+[what a lost or a replaced server costs](../../../README.md#what-a-lost-or-a-replaced-server-costs)
+and [what a bucket of your own needs](../../../README.md#the-bucket). A `destroy`
 fails while a bucket that the module created holds objects, so keep to the
 [order of a removal](../../../README.md#remove).
 
