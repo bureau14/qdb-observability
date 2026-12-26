@@ -603,8 +603,9 @@ do not wait for the alert "Disk almost full", at 5%: Loki refuses new logs from
 90% use on, until space is free again.
 
 **An EBS volume cannot shrink.** The default was 50 GiB before the metrics and
-logs moved to the bucket. A deployment from that time keeps the size that its
-volume has: 50 when you never set it, see [Replace the image](#replace-the-image).
+logs moved to the bucket. A deployment from that time must keep the size
+that its volume has. Set it to 50 before the update when you never set it, see
+[Replace the image](#replace-the-image).
 
 ### Trust the certificate of the server
 
