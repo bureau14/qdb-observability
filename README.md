@@ -2324,6 +2324,10 @@ is one more service to pay for and to maintain, for a few MB. The price of the
 volume is that the server is tied to one availability zone, and that the loss of
 the volume is the loss of what [The data volume](#the-data-volume) lists.
 
+Grafana advises against SQLite in production and recommends MySQL or PostgreSQL.
+This stack accepts SQLite because it has one server with few users. A second
+Grafana beside the first would need one of those two.
+
 By the source code of Grafana, it writes silences and the memory of which alerts
 were sent to the database only every 15 minutes and at a planned stop. So a
 server that dies without a shutdown can forget the newest of them, although the
