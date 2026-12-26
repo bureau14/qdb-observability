@@ -52,8 +52,9 @@ newer. Set an upper bound for the provider in your root.
 
 The five ingress settings and `bucket_name` must be known at plan time, because
 they decide which resources exist. Create a prefix list, a security group or a
-bucket that you pass in an earlier apply, or give a bucket in the same root a
-fixed name and pass that text.
+bucket that you pass in an earlier apply. A bucket can also be in the same root:
+give it a fixed name with `bucket`, and pass `aws_s3_bucket.<name>.bucket`. That
+value is known at plan time, and the server then waits for the bucket.
 
 ## Bucket
 
