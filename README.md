@@ -498,8 +498,9 @@ Do this only when the secret has a value: until then Grafana or nginx waits.
 `aws secretsmanager delete-resource-policy` takes the denial away again. A secret
 has one policy, which the first command replaces and the second removes as a
 whole. When it has statements of your own, keep them in what you put, and to take
-the denial away put the policy again without it. The push secret needs that before you give the server a certificate of another CA:
-the server has to write the CA there. Until it can, it keeps the old
+the denial away put the policy again without it. The push secret needs that
+before you give the server a certificate of another CA: the server has to write
+the CA there. Until it can, it keeps the old
 certificate, but only until the next boot. A new push token or a new CA of the
 server needs it too, see
 [Rotate certificates and credentials](#rotate-certificates-and-credentials).
