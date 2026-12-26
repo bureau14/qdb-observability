@@ -1,12 +1,15 @@
 #!/bin/bash
-# build.sh [PACKER BUILD OPTION...]
+# build.sh [--parameter NAME | --no-parameter] [PACKER BUILD OPTION...]
 # Builds the image of the monitoring server and records its id in the SSM
 # parameter /qdb/observability/server/ami-id of the same account and region,
 # so that the last image can be found without a note of its id.
 #
+#   --parameter NAME  records the id in the parameter NAME instead
+#   --no-parameter    records the id nowhere
+#
 # The region comes from AWS_REGION or AWS_DEFAULT_REGION, and the credentials
-# from the environment too. The options go to "packer build" unchanged. The
-# other values can also be in local.auto.pkrvars.hcl beside this file.
+# from the environment too. All other options go to "packer build" unchanged.
+# The other values can also be in local.auto.pkrvars.hcl beside this file.
 #
 # Standard output gets the image id and nothing else; the progress goes to
 # standard error. Older images stay.
@@ -89,6 +92,20 @@ publish_image() {
   fail "the image $1 is built, but $PARAMETER does not hold its id after a minute"
 }
 
+case "${1:-}" in
+  --parameter)
+    # A wrong name would otherwise show only after the build.
+    [[ ${2:-} =~ ^/[a-zA-Z0-9_./-]+$ ]] ||
+      fail "--parameter needs a name that starts with / and holds letters, digits and _ . / - only"
+    PARAMETER=$2
+    shift 2
+    ;;
+  --no-parameter)
+    PARAMETER=
+    shift
+    ;;
+esac
+
 [ -n "$REGION" ] || fail "set AWS_REGION to the region to build in"
 commit=$(source_commit) || fail "cannot tell the commit; build from a git clone of the repository"
 ignored=$(ignored_upload_files) || fail "cannot list the files that git ignores"
@@ -96,5 +113,5 @@ ignored=$(ignored_upload_files) || fail "cannot list the files that git ignores"
 $ignored"
 build_image "$commit" "$@"
 image=$(image_from_manifest) || fail "cannot read the image id from the manifest of Packer; the output of Packer above names the image"
-publish_image "$image"
+[ -z "$PARAMETER" ] || publish_image "$image"
 echo "$image"
