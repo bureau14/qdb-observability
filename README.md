@@ -964,6 +964,14 @@ server will reach the bucket. Otherwise it takes in nothing that belongs there:
   `s3:AbortMultipartUpload` on its objects. With `kms_key_arn` it must also
   allow `kms:Decrypt` and `kms:GenerateDataKey` through S3.
 
+**From a version that accepted a bucket of another account**, run the
+`head-bucket` check of [The bucket](#the-bucket) before the update when you set
+`bucket_name` or `ServerBucketName`. The role of the server no longer has a right
+to a bucket of another account. The update succeeds all the same, and Mimir and
+Loki can then neither read nor write there. When the check fails for this reason,
+first give the server a bucket in its own account, as described for `bucket_name`
+in [Change a setting](#change-a-setting).
+
 **From a version whose data volume had 50 GiB by default**, keep the size that the
 volume has. When you never set it, set `data_volume_size_gb` to 50 before the
 update, or keep `ServerDataVolumeSizeGb` at `"50"` in your parameters file. The
