@@ -241,8 +241,8 @@ output "bucket_name" {
 
 A root shows only the outputs that it declares itself, and the common commands
 below need these five. Some sections name others: declare `private_ip`,
-`tls_secret_arn`, `iam_role_name` or `security_group_id` when you need one. For a
-cluster in a root of its own, declare `ingest`
+`tls_secret_arn`, `iam_role_name`, `security_group_id` or `data_volume_id` when
+you need one. For a cluster in a root of its own, declare `ingest`
 too, see [At deployment](#at-deployment). The example root declares all of them.
 [The module's README](terraform/modules/monitoring-server/README.md) lists
 its inputs and outputs. It also has the whole way from the image to the first
