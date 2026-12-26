@@ -1139,6 +1139,45 @@ groups:
               conditions:
                 - evaluator: { type: gt, params: [0] }
 
+      # Loki applies the retention every 15 minutes. The time of the last success
+      # is 0 from a start of Loki to its first run. The start counts until then,
+      # so a retention that never succeeds fires too.
+      - uid: qdb-loki-retention-stopped
+        title: Loki does not delete old logs
+        condition: B
+        for: 5m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: warning
+          category: monitoring
+        annotations:
+          summary: "Loki on {{ $labels.instance }} no longer applies the retention of the logs"
+          description: >-
+            Observed: {{ humanizeDuration $values.A.Value }} since the last success, or since the start of Loki when there
+            was none. Logs stay in the bucket after their retention has ended, and the bucket grows.
+            First check: the journal of loki on the monitoring server names the error. Then the rights of the instance role
+            to the bucket, and the free space of /var/lib/observability.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                time() - max by (cluster, instance) (loki_compactor_apply_retention_last_successful_run_timestamp_seconds{job="loki"} > 0
+                or process_start_time_seconds{job="loki"})
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [21600] }
+
       # Mimir and Loki count a failure only when they did not expect it. The time
       # in "for" is longer than the window, so one failure, which the stores
       # make good by trying again, does not fire.
