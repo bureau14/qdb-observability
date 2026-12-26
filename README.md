@@ -185,8 +185,10 @@ You name no image: both tools read the id of the last build from the SSM
 parameter `/qdb/observability/server/ami-id` in the account and region of the
 deployment. So the image must be built there first, with `build.sh`. The
 credentials need `ssm:GetParameter` on the parameter for OpenTofu and
-Terraform, and `ssm:GetParameters` for CloudFormation. To run a certain image
-instead, set `ami_id` or `ServerAmiId`, which wins.
+Terraform, and `ssm:GetParameters` for CloudFormation. The commands under
+[CloudFormation](#cloudformation) also need `ssm:GetParameter` on it, and
+`ssm:GetParametersByPath` to list the public parameters of AWS. To run a certain
+image instead, set `ami_id` or `ServerAmiId`, which wins.
 
 Whoever may write this parameter chooses the image that the next deployment
 runs, with the role of the server, its secrets and its data. Neither tool checks
