@@ -1976,7 +1976,7 @@ setting `block_ranges_period`.
 
 That setting makes Mimir cut blocks of one hour in place of two. Mimir calls it
 experimental. It halves what is lost with the data volume, where the write-ahead
-log, the blocks of the last hours and the working files of Mimir are, in
+log, the blocks of the last day and the working files of Mimir are, in
 `/var/lib/observability/stores/mimir`.
 
 Measured on AWS, a data volume that was lost 80 seconds before a block was due
@@ -2198,8 +2198,10 @@ What the default instance used under the load of
 | Data volume, after 2 hours | Mimir 433 MB, Loki 16 to 20 MB, Grafana's database a few MB             |
 | Bucket, after 2 hours      | 26 MB for one block with 26 minutes of metrics                          |
 
-Mimir keeps a block on the volume for four hours after its upload, so two hours
-do not show the most that it takes there.
+Mimir keeps a block on the volume for 25 hours after its upload, so two hours do
+not show the most that it takes there. It is an hour more than Mimir trusts an
+old list of the blocks in the bucket, so the volume has every block that the
+list lacks.
 
 ### One implementation for Terraform and CloudFormation
 
