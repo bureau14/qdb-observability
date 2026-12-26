@@ -117,6 +117,9 @@ def opener(ca_file: Optional[str]) -> urllib.request.OpenerDirector:
         raise CheckError(f"cannot use the CA file: {e}")
     # Python 3.13 refuses private CAs without a key usage, which Alloy and browsers accept.
     context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    # The CA can be one that another CA signed. Alloy does not ask for the root
+    # behind it. Python does before 3.13, and before 3.10 has no name for the flag.
+    context.verify_flags |= getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0x80000)
     return urllib.request.build_opener(RefuseRedirects, urllib.request.HTTPSHandler(context=context))
 
 
