@@ -1650,9 +1650,12 @@ A node needs three things of the server's deployment:
 
 Nothing of this has to be copied by hand. With OpenTofu or Terraform, all of it
 is in the output `ingest`: pass `module.monitoring_server.ingest` on in the same
-root, or read it from the state of the server with `terraform_remote_state`. In
-CloudFormation, give the stack of the cluster the name of the server's stack as
-a parameter, here `MonitoringStackName`, and import the values:
+root, or read it from the state of the server with `terraform_remote_state`.
+Whoever reads the outputs that way can read the whole state. Where that is too
+much, write `ingest` as JSON into an SSM `String` parameter from your root of the
+server, and read it with `jsondecode`. In CloudFormation, give the stack of the
+cluster the name of the server's stack as a parameter, here
+`MonitoringStackName`, and import the values:
 
 ```yaml
 Fn::ImportValue: !Sub "${MonitoringStackName}-PushSecretArn"
