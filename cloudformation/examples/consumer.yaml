@@ -1,0 +1,191 @@
+# An example of a stack that plugs into the monitoring server: one instance with
+# the node component of this repository. Take the marked parts over into the
+# template of your cluster.
+#
+# The stack takes the name of the server's stack and imports the rest, so it
+# must be in the same account and region. While it exists, CloudFormation
+# refuses to change or remove what it imports. Delete it before the server.
+#
+#   aws cloudformation deploy --stack-name qdb-consumer \
+#     --template-file consumer.yaml --capabilities CAPABILITY_IAM \
+#     --parameter-overrides MonitoringStackName=qdb-monitoring \
+#       VpcId=vpc-xxxxxxxxxxxxxxxxx SubnetId=subnet-xxxxxxxxxxxxxxxxx \
+#       ImageId=ami-xxxxxxxxxxxxxxxxx
+
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Example of an instance that pushes to a QuasarDB monitoring server
+
+Parameters:
+  MonitoringStackName:
+    Type: String
+    AllowedPattern: "^[a-zA-Z][-a-zA-Z0-9]{0,127}$"
+    ConstraintDescription: must be the name of a stack
+    Description: Name of the stack of the monitoring server.
+
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: >-
+      ID of the VPC of the monitoring server. The security group that the
+      instance carries belongs to it.
+
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: >-
+      ID of a private subnet of the VPC with a route to the AWS APIs, through a
+      NAT gateway or VPC endpoints.
+
+  # An image of fixtures/packer/qdbd or fixtures/packer/qdb-rest is good enough
+  # to see host metrics arrive. QuasarDB does not start from it here, because
+  # it waits for the keys that only the fixture cluster makes. So no log line
+  # arrives either: a node sends the log files of QuasarDB and nothing else.
+  #
+  # The server sees a QuasarDB that is down, so the critical alert "QuasarDB
+  # node down" or "QuasarDB REST API down" fires. To avoid it, add the lines
+  # QDB_OBS_QDBD=false and QDB_OBS_REST=false to node.env below before you
+  # deploy. Never do so for a real node: they switch off its QuasarDB metrics
+  # and logs.
+  ImageId:
+    Type: AWS::EC2::Image::Id
+    Description: >-
+      ID of a Debian 13 image in which node/install.sh of this repository was
+      run.
+
+  InstanceType:
+    Type: String
+    Default: t4g.small
+    Description: >-
+      EC2 instance type. Its architecture must match that of the image.
+
+Resources:
+  # The group of the node itself. A real one also admits the ports of QuasarDB.
+  # The way out is for Secrets Manager, from which the node reads its
+  # credential, and for Session Manager.
+  NodeSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Example node that pushes to the QuasarDB monitoring server
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - Description: HTTPS to the AWS APIs
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-node"
+
+  # Plug, part 1, the permission: the policy lets the node read the push secret.
+  NodeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Example node that pushes to the QuasarDB monitoring server
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowEc2AssumeRole
+            Effect: Allow
+            Action: sts:AssumeRole
+            Principal:
+              Service: ec2.amazonaws.com
+      ManagedPolicyArns:
+        - Fn::ImportValue: !Sub "${MonitoringStackName}-PushPolicyArn"
+        # For a shell with Session Manager, which also needs the SSM agent in the
+        # image. node/install.sh does not install it. The policy allows more than
+        # a session needs, such as reads of every Systems Manager document in
+        # the account. The node component does not need it, so you can leave the
+        # line out.
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedEC2InstanceDefaultPolicy"
+
+  NodeInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref NodeRole
+
+  NodeInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref NodeInstanceProfile
+      SubnetId: !Ref SubnetId
+      # Plug, part 2, the network: members of the second group reach the push
+      # port of the server.
+      SecurityGroupIds:
+        - !GetAtt NodeSecurityGroup.GroupId
+        - Fn::ImportValue: !Sub "${MonitoringStackName}-IngestClientSecurityGroupId"
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: true
+      # Plug, part 3, the values. The README lists all settings of node.env. A
+      # node of a secured cluster also needs QDB_OBS_USER_SECURITY_SECRET_ID,
+      # and its role the right to read that secret.
+      #
+      # cloud-init writes the file at the first boot only. A changed value, such
+      # as the URLs after the server got a DNS name, needs a new instance or the
+      # same change in the file on this one, followed by
+      #   sudo systemctl restart qdb-observability-node alloy
+      # That loses what Alloy has not sent yet. Another MonitoringStackName is
+      # such a change too: the update moves the policy and the group to the
+      # other server at once, but the file still has the URLs and the secret of
+      # the old one, and the node reports to neither until all three are changed.
+      UserData:
+        Fn::Base64:
+          Fn::Sub:
+            - |
+              #cloud-config
+              write_files:
+                - path: /etc/qdb-observability/node.env
+                  content: |
+                    QDB_OBS_REMOTE_WRITE_URL=${RemoteWriteUrl}
+                    QDB_OBS_LOKI_URL=${LokiPushUrl}
+                    QDB_OBS_PUSH_SECRET_ID=${PushSecretArn}
+                    QDB_OBS_CLUSTER=${AWS::StackName}
+            - RemoteWriteUrl:
+                Fn::ImportValue: !Sub "${MonitoringStackName}-RemoteWriteUrl"
+              LokiPushUrl:
+                Fn::ImportValue: !Sub "${MonitoringStackName}-LokiPushUrl"
+              PushSecretArn:
+                Fn::ImportValue: !Sub "${MonitoringStackName}-PushSecretArn"
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-node"
+
+  # Part 2 with rules of your own, for nodes that shall carry no group of
+  # another stack. Remove the import from SecurityGroupIds above, and add these
+  # two in its place. They go with this stack.
+  #
+  # NodeEgressToServer:
+  #   Type: AWS::EC2::SecurityGroupEgress
+  #   Properties:
+  #     GroupId: !GetAtt NodeSecurityGroup.GroupId
+  #     Description: Push metrics and logs
+  #     IpProtocol: tcp
+  #     FromPort: 8443
+  #     ToPort: 8443
+  #     DestinationSecurityGroupId:
+  #       Fn::ImportValue: !Sub "${MonitoringStackName}-SecurityGroupId"
+  #
+  # ServerIngressFromNodes:
+  #   Type: AWS::EC2::SecurityGroupIngress
+  #   Properties:
+  #     GroupId:
+  #       Fn::ImportValue: !Sub "${MonitoringStackName}-SecurityGroupId"
+  #     Description: Ingestion
+  #     IpProtocol: tcp
+  #     FromPort: 8443
+  #     ToPort: 8443
+  #     SourceSecurityGroupId: !GetAtt NodeSecurityGroup.GroupId
+
+Outputs:
+  InstanceId:
+    Description: ID of the instance, for Session Manager.
+    Value: !Ref NodeInstance

@@ -13,7 +13,11 @@
 # expressions. A host that is removed on purpose keeps alerting for a day;
 # silence it in Grafana. After that day the host is forgotten: the alert
 # resolves with the annotation grafana_state_reason "MissingSeries", which
-# means "no longer watched" and not "recovered".
+# means "no longer watched" and not "recovered". This needs another host in the
+# result. When no qdbd or no qdb_rest host is left in any cluster, the result
+# is empty and KeepLast applies. The alerts of all hosts that went last, such as
+# every node of the only cluster, then fire until another such host reports. The
+# server itself is a host, so "Host not reporting" is never empty.
 #
 # Missing data is no recovery either:
 #   noDataState: KeepLast             the whole result is empty

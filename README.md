@@ -40,15 +40,16 @@ nodes what they need through a secret.
 | `packer/monitoring-server/`             | The image of the monitoring server                                      |
 | `node/`                                 | The node component: what a QuasarDB image installs to become observable |
 | `terraform/modules/monitoring-server/`  | Deployment of the server as a Terraform / OpenTofu module               |
-| `terraform/examples/monitoring-server/` | A small root that calls the module                                      |
-| `cloudformation/`                       | The same deployment as a CloudFormation template                        |
+| `terraform/examples/monitoring-server/` | A small root that calls the module. Two roots beside it add a cluster   |
+| `cloudformation/`                       | The same as a CloudFormation template, and a stack that plugs into it   |
 | `verify/`                               | Checks to run against a deployed server                                 |
 | `fixtures/`                             | Test fixtures: example QuasarDB images and their deployment             |
 
 ## Requirements
 
-- Packer, OpenTofu or Terraform 1.6 or newer with the AWS provider 6.10 or
-  newer, and the AWS CLI v2 with its Session Manager plugin. Python 3.9 or
+- Packer 1.10 or newer, below 2.0. OpenTofu or Terraform 1.6 or newer with the
+  AWS provider 6.10 or newer, and below 7.0 for the example roots. The AWS CLI v2
+  with its Session Manager plugin. Python 3.9 or
   newer for the checks in `verify/` and the build of the server image, which
   also needs a git clone of this repository. Tested with Packer 1.16, OpenTofu
   1.13 and Terraform 1.7.
@@ -209,7 +210,7 @@ the directory; use the module from your own root to store it elsewhere:
 
 ```hcl
 module "monitoring_server" {
-  source = "github.com/bureau14/qdb-observability//terraform/modules/monitoring-server"
+  source = "github.com/bureau14/qdb-observability//terraform/modules/monitoring-server?ref=master"
 
   vpc_id    = "vpc-xxxxxxxxxxxxxxxxx"
   subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
@@ -238,11 +239,14 @@ output "bucket_name" {
 }
 ```
 
-A root shows only the outputs that it declares itself, and the commands
-below need these five. For a cluster in a root of its own, declare `ingest`
+A root shows only the outputs that it declares itself, and the common commands
+below need these five. Some sections name others: declare `private_ip`,
+`tls_secret_arn`, `iam_role_name`, `security_group_id` or `data_volume_id` when
+you need one. For a cluster in a root of its own, declare `ingest`
 too, see [At deployment](#at-deployment). The example root declares all of them.
 [The module's README](terraform/modules/monitoring-server/README.md) lists
-its inputs and outputs.
+its inputs and outputs. It also has the whole way from the image to the first
+sign-in with a root of your own, and shows how to stay on one version.
 
 The plan fails, before anything is changed, when the subnet is not in the
 VPC, is in another zone than the data volume or assigns public addresses,
@@ -353,6 +357,88 @@ aws ssm get-parameters-by-path --path /aws/service/ami-amazon-linux-latest \
   --query 'Parameters[].Name'
 ```
 
+Before you empty `ServerAmiId`, or enable the instance without it, set
+`ServerAmiParameterName` back to the parameter that `build.sh` writes,
+`/qdb/observability/server/ami-id` by default. Otherwise the next instance runs
+that other image, such as a plain Amazon Linux without Grafana, and the stack
+update can still succeed.
+
+#### As a nested stack
+
+A template of your own can contain the server as a nested stack:
+
+```yaml
+Parameters:
+  ServerImage:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /qdb/observability/server/ami-id
+  ServerInstanceEnabled:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+
+Resources:
+  Monitoring:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      # The path from your template to a checkout of this repository.
+      TemplateURL: qdb-observability/cloudformation/monitoring-server.yaml
+      Parameters:
+        ServerVpcId: vpc-xxxxxxxxxxxxxxxxx
+        ServerSubnetId: subnet-xxxxxxxxxxxxxxxxx
+        ServerAvailabilityZone: us-east-1a
+        ServerUiIngressCidr: 10.0.0.10/32
+        ServerAmiId: !Ref ServerImage
+        ServerInstanceEnabled: !Ref ServerInstanceEnabled
+```
+
+With this in `parent.yaml`, the first command uploads the nested template to a
+bucket of yours in the same region and writes a template that names it. The
+second one deploys that:
+
+```
+aws cloudformation package --template-file parent.yaml \
+  --s3-bucket <bucket> --output-template-file parent.packaged.yaml
+aws cloudformation deploy --template-file parent.packaged.yaml \
+  --stack-name <name> --capabilities CAPABILITY_IAM
+```
+
+The other parameters have the defaults of [Settings](#settings): the nested stack
+creates a data volume of 20 GiB (`ServerDataVolumeSizeGb`) and a bucket of its
+own. To use a bucket of yours, also one that the same template creates, set
+`ServerBucketName`.
+
+Six things differ:
+
+- Your template reads the SSM parameter and hands the id down, as above. AWS
+  does not say whether an update of the outer stack reads a parameter of the
+  nested one again. The SSM parameter that `ServerAmiParameterName` of the nested
+  stack names must exist all the same. So when `ServerImage` names another one
+  than the default, give that name as `ServerAmiParameterName` too.
+- Give a cluster in the same template its values with
+  `!GetAtt Monitoring.Outputs.PushSecretArn` and the like, and not with the
+  exports. CloudFormation makes up the name of the nested stack, and the names
+  of the exports start with it. For a stack elsewhere that has to import a value,
+  an export of your own template has a name that you choose.
+- What this README says about changes holds for the outer stack: a build also
+  affects its next update, and a new image takes two updates. Those, and a
+  removal, are what the parameter `ServerInstanceEnabled` above is for.
+- So does the order of [Remove](#remove). The deletion of the outer stack fails
+  while the bucket of the nested one holds objects, so disable the instance and
+  empty the bucket first. To keep the metrics and logs after a removal, give the
+  server a bucket of yours from the start.
+- A change set that `aws cloudformation deploy` makes for the outer stack shows
+  the nested one as a single change, and never `ServerInstance`. To see that, make
+  the change set with `aws cloudformation create-change-set` and
+  `--include-nested-stacks`. The change of the nested stack then has a
+  `ChangeSetId`, and `describe-change-set` with that id shows `ServerInstance`.
+  Execute only the change set of the outer stack.
+- The commands below read the outputs of the server's stack, such as
+  `BucketName`. Give the outer stack outputs with the same names, or use the
+  name of the nested stack, which the outer one shows among its resources. An
+  output for `InstanceId` needs a condition, because the nested stack has none
+  while the instance is disabled.
+
 ### Settings
 
 | Terraform variable              | CloudFormation parameter          | Default      | Meaning                                                                             |
@@ -369,7 +455,7 @@ aws ssm get-parameters-by-path --path /aws/service/ami-amazon-linux-latest \
 | `root_volume_size_gb`           | `ServerRootVolumeSizeGb`          | 16           |                                                                                     |
 | `data_volume_size_gb`           | `ServerDataVolumeSizeGb`          | 20           | Can grow later, not shrink, see [The data volume](#the-data-volume)                 |
 | `data_volume_iops`              | `ServerDataVolumeIops`            | 3000         | From 3000 to 80000, at most 500 per GiB                                             |
-| `data_volume_throughput_mibps`  | `ServerDataVolumeThroughputMibps` | 125          | From 125 to 2000, at most 0.25 per IOPS                                             |
+| `data_volume_throughput_mibps`  | `ServerDataVolumeThroughputMibps` | 125          | From 125 to 2000, at most 0.25 per IOPS. Some provider releases refuse over 1000    |
 | `bucket_name`                   | `ServerBucketName`                | created      | Existing bucket to use, see [The bucket](#the-bucket)                               |
 | `metrics_retention_days`        | `ServerMetricsRetentionDays`      | 30           | From 1 to 3650                                                                      |
 | `logs_retention_days`           | `ServerLogsRetentionDays`         | 30           | From 1 to 3650                                                                      |
@@ -1421,7 +1507,7 @@ protection that a removal must first take away.
 
 For CloudFormation, a stack policy refuses updates that replace or delete the
 volume, the secrets or the bucket, and termination protection refuses the
-deletion of the stack:
+deletion of the stack. Run this from the root of the repository:
 
 ```
 aws cloudformation set-stack-policy --stack-name qdb-monitoring \
@@ -1684,6 +1770,18 @@ cluster the name of the server's stack as a parameter, here
 ```yaml
 Fn::ImportValue: !Sub "${MonitoringStackName}-PushSecretArn"
 ```
+
+Three examples show it whole:
+
+- [`terraform/examples/server-and-cluster`](terraform/examples/server-and-cluster/main.tf):
+  the server and a cluster in one root.
+- [`terraform/examples/cluster-from-remote-state`](terraform/examples/cluster-from-remote-state/main.tf):
+  a cluster in a root of its own, which reads the state of the server.
+- [`cloudformation/examples/consumer.yaml`](cloudformation/examples/consumer.yaml):
+  a stack with one node, which takes the name of the server's stack. A comment
+  in it has the two rules for a node without the server's group.
+
+Remove a cluster before the server, see [Remove](#remove).
 
 The settings file, written with cloud-init:
 
@@ -1948,12 +2046,19 @@ What to know when reading an alert:
   "Host not reporting" it means that nothing arrives from the host, and says
   nothing about `qdbd` itself.
 - **Missing data is no recovery.** When the data behind a firing alert stops,
-  the alert keeps firing until the data is back, for up to a day.
+  the alert keeps firing until the data is back, for up to a day, or longer in
+  the exception that the next point describes.
 - **Planned removal.** A host that is removed on purpose is reported as down
   for 24 hours. Create a silence for its `instance` label before you remove
   it. After those 24 hours the host is forgotten and the alert resolves, with
   the annotation `grafana_state_reason: MissingSeries`: it is no longer
-  watched, not repaired.
+  watched, not repaired. There is one exception: no host with `qdbd` is left in
+  any cluster, for example after the removal of the only cluster. Then "QuasarDB
+  node down" goes on after the 24 hours for every host that stopped at about the
+  same time as the last one, until another host with `qdbd` reports. The same
+  holds for `qdb_rest` and "QuasarDB REST API down", and for every other alert on
+  the metrics of `qdbd` or `qdb_rest` that was firing for such a host. Let the
+  silences of all these hosts last until then.
 - **Labels.** `severity` is `critical` or `warning`. `category` is
   `availability`, `database`, `rest`, `host`, `log` or `monitoring`.
 - **Server certificate needs attention.** The server warns once a day while your
@@ -2221,6 +2326,22 @@ the `.example` variable file first and fill it in.
    (cd fixtures/opentofu/cluster && tofu init && tofu apply)
    ```
 
+   Two example roots take `ingest` from the server without a copy. Run `tofu`
+   and `tofu output` in their own directory. Both have a variable `region`, which
+   must name the same region as `AWS_REGION`:
+   - `terraform/examples/cluster-from-remote-state`, in place of this step. It
+     reads the state file in `terraform/examples/monitoring-server`, so deploy
+     the server in that directory in step 3.
+   - `terraform/examples/server-and-cluster`, in place of steps 3 and 4. It takes
+     no alert topic. So leave out step 2, [See an alert arrive](#see-an-alert-arrive)
+     and step 3 of [Remove everything](#remove-everything).
+
+   With a server from CloudFormation, a single node can take the place of the
+   cluster, see [A single node with CloudFormation](#a-single-node-with-cloudformation).
+   That section has a check of its own. So leave out step 5 and
+   [See an alert arrive](#see-an-alert-arrive), which need the cluster. To check
+   the server too, run `check_server.py` without `--expect-qdbd-nodes`.
+
    **Warning:** the database is on the root volumes of the nodes. A later
    `apply` that changes an image, the name, the node count, the server's
    URLs or a secret replaces nodes and destroys their data, and a
@@ -2229,8 +2350,8 @@ the `.example` variable file first and fill it in.
 5. Give the instances ten minutes, then [check the deployment](#check-a-deployment).
    The nodes wait up to 15 minutes for their keys. When a node or the REST
    API is still missing after that, `journalctl -u qdb-fixture` on the
-   instance says why. `tofu output` in `fixtures/opentofu/cluster` shows the
-   instance ids for Session Manager.
+   instance says why. `tofu output` in `fixtures/opentofu/cluster`, or in the
+   directory of the example root, shows the instance ids for Session Manager.
 
 Node 1 creates the keys of the cluster and of three users at its first boot
 and puts them into three Secrets Manager secrets: one for the nodes, one for
@@ -2242,6 +2363,35 @@ key nor the monitoring user's.
 No key has to leave the instances. If a test needs one, read it into a file
 that only you can read, outside the repository, and delete it afterwards: a
 key printed to a terminal stays in its history and its logs.
+
+### A single node with CloudFormation
+
+`cloudformation/examples/consumer.yaml` is a stack with one node. It shows how a
+stack of yours plugs into the server. It needs a server from CloudFormation in
+the same account and region, and an image with the node component. One of the two
+fixture images will do, but QuasarDB does not start from it here. So only host
+metrics arrive, and an alert says that QuasarDB is down. A comment at `ImageId`
+in the file says how to avoid that.
+
+```
+aws cloudformation deploy --stack-name qdb-consumer \
+  --template-file cloudformation/examples/consumer.yaml \
+  --capabilities CAPABILITY_IAM \
+  --parameter-overrides MonitoringStackName=qdb-monitoring \
+    VpcId=vpc-xxxxxxxxxxxxxxxxx SubnetId=subnet-xxxxxxxxxxxxxxxxx \
+    ImageId=ami-xxxxxxxxxxxxxxxxx
+```
+
+A stack that is complete does not prove that data arrives. Give the node five
+minutes, and then run this query in Grafana, under Explore with the datasource
+`Prometheus`. The cluster has the name of the stack, and the result must be 1:
+
+```
+up{job="node", cluster="qdb-consumer"}
+```
+
+When it is not, the commands at the end of [At deployment](#at-deployment) show
+the reason on the node.
 
 ### See an alert arrive
 
@@ -2284,8 +2434,18 @@ python3 fixtures/opentofu/alert-topic/wait_for_alert.py \
 In this order: the cluster uses a security group and a policy of the server,
 and the server uses the topic.
 
-1. `(cd fixtures/opentofu/cluster && tofu destroy)`
-2. The server, as in [Remove](#remove). With CloudFormation, wait for the
+1. `(cd fixtures/opentofu/cluster && tofu destroy)`, or the same in
+   `terraform/examples/cluster-from-remote-state`. Leave this step out for
+   `terraform/examples/server-and-cluster`: step 2 in that directory removes the
+   cluster too. Remove the stack of the single node, if you made it:
+
+   ```
+   aws cloudformation delete-stack --stack-name qdb-consumer
+   aws cloudformation wait stack-delete-complete --stack-name qdb-consumer
+   ```
+
+2. The server, as in [Remove](#remove): disable the instance, empty the bucket,
+   destroy the rest. With CloudFormation, wait for the
    end: `aws cloudformation wait stack-delete-complete --stack-name qdb-monitoring`
 3. `(cd fixtures/opentofu/alert-topic && tofu destroy)`
 4. The images with their snapshots, one command for each id. [Remove](#remove)

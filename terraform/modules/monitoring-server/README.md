@@ -1,23 +1,156 @@
 # monitoring-server
 
-One QuasarDB monitoring server in an existing VPC. The
-[README of the repository](../../../README.md) explains how to build the
-image, what each setting does later, and how to protect and remove the
-server.
+One QuasarDB monitoring server in an existing VPC. The next section goes from
+nothing to a first sign-in. The [README of the repository](../../../README.md)
+explains what the server does, what each setting does later, and how to
+protect and remove the server.
+
+## From nothing to a first sign-in
+
+There is no ready image to download. You build one in your own AWS account,
+and the module finds it there.
+
+You need git, Packer, Python 3.9 or newer, the AWS CLI v2, and OpenTofu or
+Terraform 1.6 or newer; `terraform` works in place of `tofu` below. In AWS you
+need a VPC with a private subnet that has a route to the internet, such as a
+NAT gateway. The machine that you work on must reach addresses in that subnet,
+through a VPN for example.
+[Requirements](../../../README.md#requirements) has the details.
+
+Credentials come from the environment, for example from `AWS_PROFILE`. Do all
+steps in one shell with the region set:
+
+```sh
+export AWS_REGION=us-east-1
+```
+
+### 1. Build the image
+
+Once for each account and region:
+
+```sh
+git clone https://github.com/bureau14/qdb-observability.git
+cd qdb-observability/packer/monitoring-server
+./build.sh -var vpc_id=vpc-xxxxxxxxxxxxxxxxx -var subnet_id=subnet-xxxxxxxxxxxxxxxxx \
+  -var 'ssh_source_cidrs=["10.0.0.10/32"]'
+```
+
+`ssh_source_cidrs` holds the address that Packer connects from: that of your
+machine, as the subnet sees it. The build takes about 20 minutes. The script
+writes the id of the image to the SSM parameter
+`/qdb/observability/server/ami-id`, where the module reads it.
+[Build the server image](../../../README.md#build-the-server-image) says more.
+
+### 2. Deploy the server
+
+Make a new directory for your own root, outside the clone, with this `main.tf`:
 
 ```hcl
+terraform {
+  required_version = ">= 1.6"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = ">= 6.10, < 7.0"
+    }
+  }
+}
+
+# The region comes from AWS_REGION.
+provider "aws" {}
+
 module "monitoring_server" {
-  source = "github.com/bureau14/qdb-observability//terraform/modules/monitoring-server"
+  source = "github.com/bureau14/qdb-observability//terraform/modules/monitoring-server?ref=master"
 
   vpc_id    = "vpc-xxxxxxxxxxxxxxxxx"
   subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
 
-  ui_ingress_cidr = "10.0.0.10/32"
+  # Who may open Grafana. Without a source nobody can.
+  ui_ingress_prefix_list_id = "pl-xxxxxxxxxxxxxxxxx"
+}
+
+# A root shows only what it declares. The commands below read these five.
+output "grafana_url" {
+  value = module.monitoring_server.grafana_url
+}
+
+output "admin_secret_arn" {
+  value = module.monitoring_server.admin_secret_arn
+}
+
+output "push_secret_arn" {
+  value = module.monitoring_server.push_secret_arn
+}
+
+output "instance_id" {
+  value = module.monitoring_server.instance_id
+}
+
+output "bucket_name" {
+  value = module.monitoring_server.bucket_name
+}
+
+# For the clusters, see "Access".
+output "ingest" {
+  value = module.monitoring_server.ingest
 }
 ```
 
-It needs OpenTofu or Terraform 1.6 or newer and the AWS provider 6.10 or
-newer. Set an upper bound for the provider in your root.
+For one address range, set `ui_ingress_cidr = "10.0.0.10/32"` in place of the
+prefix list.
+
+The module creates an S3 bucket for the metrics and logs, and a data volume of
+20 GiB for Grafana's database and the newest of them. To use a bucket that you
+have, set `bucket_name`, see [Bucket](#bucket). A bucket that the module created
+has to be emptied before a removal, see [Removal](#removal). Then:
+
+```sh
+tofu init
+tofu apply
+```
+
+When the plan stops with
+`reading SSM Parameter (/qdb/observability/server/ami-id): couldn't find resource`,
+no image was recorded in this account and region: do step 1 there, or see
+[The image](#the-image) when you did.
+
+### 3. Sign in
+
+The server fills its secrets a minute or two after the start, and Grafana
+answers after two to three minutes. Until then the commands fail; repeat them.
+
+The server signs its certificate with a CA of its own, which your browser does
+not know. This gets the certificate of that CA and checks that Grafana
+answers:
+
+```sh
+aws secretsmanager get-secret-value --query SecretString --output text \
+  --secret-id "$(tofu output -raw push_secret_arn)" |
+  python3 -c 'import json, sys; sys.stdout.write(json.load(sys.stdin)["ca"])' \
+  > ca.crt
+curl --fail --cacert ca.crt "$(tofu output -raw grafana_url)/api/health"
+```
+
+Import `ca.crt` into the browser before you sign in, so that the password goes
+to this server and to no other.
+[Trust the certificate of the server](../../../README.md#trust-the-certificate-of-the-server)
+says what that means, and how to use a certificate of your own.
+
+This prints the password of the user `admin`, so do not run it where the
+terminal is recorded or shared:
+
+```sh
+aws secretsmanager get-secret-value --query SecretString --output text \
+  --secret-id "$(tofu output -raw admin_secret_arn)"
+```
+
+Open the address that `tofu output -raw grafana_url` prints, and sign in. The
+folder "QuasarDB" has the dashboards. Until a cluster pushes, see
+[Access](#access), only those for nodes and logs show something: the server
+itself, as the cluster `monitoring`. When Grafana does not answer after five
+minutes, see
+[Check that the server is ready](../../../README.md#check-that-the-server-is-ready).
 
 ## Inputs
 
@@ -34,8 +167,8 @@ newer. Set an upper bound for the provider in your root.
 | `instance_enabled`              | `bool`        | `true`         | `false` removes the instance and keeps everything else                                                                   |
 | `root_volume_size_gb`           | `number`      | `16`           | At least the size of the root snapshot of the image                                                                      |
 | `data_volume_size_gb`           | `number`      | `20`           | Volume for Grafana's database and the newest metrics and logs                                                            |
-| `data_volume_iops`              | `number`      | `3000`         | From 3000 to 80000                                                                                                       |
-| `data_volume_throughput_mibps`  | `number`      | `125`          | From 125 to 2000                                                                                                         |
+| `data_volume_iops`              | `number`      | `3000`         | From 3000 to 80000, at most 500 per GiB of the volume. 3000 always works                                                 |
+| `data_volume_throughput_mibps`  | `number`      | `125`          | From 125 to 2000, at most 0.25 per IOPS. Some releases of the AWS provider refuse more than 1000                         |
 | `bucket_name`                   | `string`      | `""`           | Existing bucket that no other running monitoring server uses. Empty creates one                                          |
 | `metrics_retention_days`        | `number`      | `30`           | From 1 to 3650                                                                                                           |
 | `logs_retention_days`           | `number`      | `30`           | From 1 to 3650                                                                                                           |
@@ -110,6 +243,35 @@ The plan then does not know the image, and the instance is replaced although
 the image is the same. Pass references instead, such as the subnet id from
 your network module, or set `ami_id`.
 
+## Versions
+
+There are no releases. `?ref=master` is the newest state of the module. To stay
+on one state, put the full id of a commit there: `?ref=<commit>`.
+
+- `tofu init` downloads the module once and then keeps it, also when `master`
+  has moved on. `tofu init -upgrade` gets the present one, and newer providers
+  within your bounds. A directory without `.terraform`, such as a fresh
+  checkout in CI, always gets the present one. Two machines can therefore work
+  with different states of `master`, but not of a commit.
+- The image does not follow the module. The module and the image can be of
+  different commits, and are only tested together at the same one. After an
+  upgrade of the module, build the image again from the same commit, and then
+  apply.
+
+The first command shows the commit of the module, by the name of the module
+call. The second shows the commit of the image that the server runs:
+
+```sh
+git -C .terraform/modules/monitoring_server rev-parse HEAD
+aws ec2 describe-images --query "Images[0].Tags[?Key=='GitCommit'].Value" \
+  --output text --image-ids "$(aws ec2 describe-instances \
+    --instance-ids "$(tofu output -raw instance_id)" \
+    --query 'Reservations[0].Instances[0].ImageId' --output text)"
+```
+
+To fix both, set `?ref=<commit>` and the `ami_id` of an image that was built
+from that commit.
+
 ## Access
 
 People open Grafana on port 443, from the sources that a `ui_ingress` setting
@@ -132,11 +294,85 @@ with `jsondecode` from the attribute `insecure_value` of the data source
 hide it in every plan. The README of the repository says
 [what to do with each value](../../../README.md#at-deployment).
 
+The module of your cluster can receive it in a variable with what a node needs:
+
+```hcl
+variable "ingest" {
+  description = "Where and how to push: the ingest output of the monitoring server."
+  type = object({
+    remote_write_url                = string
+    loki_push_url                   = string
+    ingest_client_security_group_id = string
+    push_secret_arn                 = string
+    push_policy_arn                 = string
+  })
+}
+```
+
+`server_address` and `security_group_id` are strings too. Add them to the type
+when your cluster uses them, for example `security_group_id` for rules of its
+own.
+
+Two examples hand the object to the test cluster of this repository, with
+nothing copied by hand:
+
+- [`server-and-cluster`](../../examples/server-and-cluster/main.tf): both in one
+  root.
+- [`cluster-from-remote-state`](../../examples/cluster-from-remote-state/main.tf):
+  the cluster in a root of its own, which reads the state of the server.
+
 The server signs its certificate with a CA of its own, which browsers do not
 know. The README of the repository shows how to
 [trust it or replace it](../../../README.md#trust-the-certificate-of-the-server).
 No value of a secret is in the state: the module creates the three secrets
 empty, and the server fills them at its first boot.
+
+## Removal
+
+The order matters:
+
+1. Remove the clusters. A node that still carries the ingest clients group, a
+   role that still has the push policy, or a rule of another group in the same
+   VPC that names the server's group makes `tofu destroy` fail, and only after it
+   has deleted a part of the server. In one root with the clusters, leave this
+   step out: the `tofu destroy` of step 4 removes them before the server.
+2. Set `instance_enabled = false` in the module call and run `tofu apply`. A
+   server that runs goes on writing into its bucket, once more when it stops.
+3. Empty the bucket that the module created. **Not when another server has taken
+   it over**, and not when you want to keep the metrics and logs:
+
+   ```sh
+   aws s3 rm "s3://$(tofu output -raw bucket_name)" --recursive
+   ```
+
+   Leave this command out for a bucket of your own that you passed in. The
+   module never deletes that one.
+
+4. Run `tofu destroy`. It deletes the data volume with Grafana's database, the
+   secrets and the bucket that the module created. While that bucket holds
+   objects, it fails there, after the volume and the secrets are gone.
+
+To keep a bucket that the module created, read
+[Remove](../../../README.md#remove) before step 2: it takes other steps. That
+section also says what to delete in a bucket of your own, and has the commands
+for the images and the SSM parameter, which stay.
+
+## With CloudFormation
+
+The template
+[`monitoring-server.yaml`](../../../cloudformation/monitoring-server.yaml)
+creates the same server, see
+[Deploy the server](../../../README.md#cloudformation). In place of the object
+`ingest` it exports its outputs, and
+[`consumer.yaml`](../../../cloudformation/examples/consumer.yaml) is a stack
+that plugs in with them. Exports have limits:
+
+- They work only within one account and region.
+- An exported value cannot change or go away while a stack imports it. That
+  includes the URLs, so a new `dns_name` takes
+  [more steps](../../../README.md#a-new-dns-name-while-clusters-are-connected).
+- A nested stack cannot use them well, see
+  [As a nested stack](../../../README.md#as-a-nested-stack).
 
 ## Outputs
 
