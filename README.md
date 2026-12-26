@@ -121,8 +121,16 @@ aws ec2 describe-images --image-ids ami-xxxxxxxxxxxxxxxxx \
   --query "Images[0].Tags[?Key=='GitCommit'].Value" --output text
 ```
 
-A commit that ends in `-dirty` means that files of the image were changed or
-added in the checkout and not committed. The script removes no older image.
+A commit that ends in `-dirty` means that the checkout differed from the
+commit: a file under `packer/monitoring-server`, `packer/common` or `node` was
+changed, added or deleted and not committed.
+
+All files under `packer/monitoring-server/files` and `node` are uploaded for
+the image. The script stops before the build when git ignores one of them, such
+as a key, a certificate, a `.DS_Store` or a `__pycache__` directory, and names
+it. Delete it or move it away.
+
+The script removes no older image.
 When the build succeeds and the parameter cannot be written, the script fails
 and names the image, which is complete and can be used by its id.
 
