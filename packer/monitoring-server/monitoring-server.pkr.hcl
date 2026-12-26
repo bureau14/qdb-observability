@@ -92,6 +92,12 @@ variable "git_commit" {
   description = "Value of the GitCommit tag: the commit of this repository that the image is built from. build.sh sets it."
 }
 
+variable "manifest_path" {
+  type        = string
+  default     = ""
+  description = "File that Packer adds the id of the image to. Empty selects packer-manifest.json beside this template. build.sh sets it."
+}
+
 variable "root_volume_size_gb" {
   type        = number
   default     = 16
@@ -254,7 +260,7 @@ build {
   }
 
   post-processor "manifest" {
-    output     = "${path.root}/packer-manifest.json"
+    output     = var.manifest_path != "" ? var.manifest_path : "${path.root}/packer-manifest.json"
     strip_path = true
   }
 }
