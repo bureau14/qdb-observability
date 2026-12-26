@@ -205,35 +205,45 @@ fetch_push_credential() {
 # Replaces the destination in one step: Alloy reads it at any time. The sync
 # keeps a crash from leaving an empty file behind.
 place_for_alloy() {
-  chown root:alloy "$1"
-  chmod 0640 "$1"
-  sync "$1"
-  mv -f "$1" "$2"
+  chown root:alloy "$1" &&
+    chmod 0640 "$1" &&
+    sync "$1" &&
+    mv -f "$1" "$2"
+}
+
+# update_push_credential SECRET_ID
+# Fails when any step fails, also one on the local disk. The steps are chained
+# because set -e has no effect in a condition, which is where this is called.
+#
+# The timer and a start of Alloy can run this at the same time, so every run
+# works in a directory of its own. It is on the filesystem of the
+# destination, which a replacement in one step needs.
+update_push_credential() {
+  umask 077
+  new=""
+  trap 'rm -rf "$new"' EXIT
+  # A POSIX shell need not run the EXIT trap when a signal ends it.
+  trap 'exit 1' HUP INT TERM
+  install -d -m 0755 "$(dirname "$PUSH")" &&
+    install -d -o root -g alloy -m 0750 "$PUSH" &&
+    new=$(mktemp -d "$PUSH/new.XXXXXX") &&
+    (fetch_push_credential "$1" "$new") &&
+    place_for_alloy "$new/ca.crt" "$PUSH/ca.crt" &&
+    place_for_alloy "$new/token" "$PUSH/token"
 }
 
 # Alloy reads both files again on every request, so new ones take effect
 # without a restart.
 #
 # The files are on disk and not in /run: a node that boots while the secret
-# cannot be read goes on with what it has. Only a node that never had the
-# files fails here. Alloy then does not start, and systemd tries again.
-#
-# The timer and a start of Alloy can run this at the same time, so every run
-# works in a directory of its own. It is on the filesystem of the
-# destination, which a replacement in one step needs.
+# cannot be read, or whose disk is full, goes on with what it has. Only a node
+# that never had the files fails here. Alloy then does not start, and systemd
+# tries again.
 write_push_credential() {
   secret_id=$(setting QDB_OBS_PUSH_SECRET_ID "")
   [ -n "$secret_id" ] || return 0
-  install -d -m 0755 "$(dirname "$PUSH")"
-  install -d -o root -g alloy -m 0750 "$PUSH"
-  umask 077
-  new=$(mktemp -d "$PUSH/new.XXXXXX")
-  trap 'rm -rf "$new"' EXIT
-  # A POSIX shell need not run the EXIT trap when a signal ends it.
-  trap 'exit 1' HUP INT TERM
-  if (fetch_push_credential "$secret_id" "$new"); then
-    place_for_alloy "$new/ca.crt" "$PUSH/ca.crt"
-    place_for_alloy "$new/token" "$PUSH/token"
+  if update_push_credential "$secret_id"; then
+    return 0
   elif [ -s "$PUSH/token" ] && [ -s "$PUSH/ca.crt" ]; then
     warn "cannot use the push secret $secret_id; the token and the CA of an earlier fetch stay"
   else
