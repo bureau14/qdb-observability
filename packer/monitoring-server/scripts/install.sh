@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs the monitoring server: Prometheus, Loki, Grafana, the node
+# Installs the monitoring server: nginx, Prometheus, Loki, Grafana, the node
 # component for the server's own metrics and logs, and the files/ tree.
 # Enables the services and starts none of them: they need the settings and
 # the data volume that only a deployment provides.
@@ -20,9 +20,13 @@ LIB=usr/local/lib/qdb-observability
 SHARE=usr/local/share/qdb-observability
 
 install_packages() {
-  # xfsprogs and nvme-cli: the data volume. awscli: the Grafana admin secret.
-  # nftables: the rule for the instance metadata service.
-  apt-get install -y -q --no-install-recommends xfsprogs nvme-cli awscli python3 nftables
+  # xfsprogs and nvme-cli: the data volume. awscli: the three secrets of the
+  # server. nftables: the rule for the instance metadata service. nginx and
+  # openssl: TLS and its certificate.
+  apt-get install -y -q --no-install-recommends xfsprogs nvme-cli awscli python3 nftables nginx openssl
+  # The nginx package starts nginx at once and at every boot. Here
+  # qdb-observability-tls.service starts it, once there is a certificate.
+  systemctl disable --now nginx.service
 }
 
 # Also adds the Grafana package repository, which install_grafana_and_loki
@@ -80,8 +84,8 @@ install_device_timeout() {
     "/etc/systemd/system/$unit.d/qdb-observability.conf"
 }
 
-# A rule that does not load would leave the metadata service open, which
-# nothing on a running server reports loudly. Better that the build fails.
+# With a rule that does not load, nginx and Alloy stay down. Better that the
+# build fails.
 check_metadata_rule() {
   nft --check --file "/$SHARE/nftables/instance-metadata.nft"
 }
@@ -90,6 +94,7 @@ enable_services() {
   systemctl daemon-reload
   systemctl enable qdb-observability-metadata-access.service
   systemctl enable qdb-observability-server.service prometheus.service loki.service grafana-server.service
+  systemctl enable qdb-observability-tls.service qdb-observability-tls.timer
 }
 
 install_packages

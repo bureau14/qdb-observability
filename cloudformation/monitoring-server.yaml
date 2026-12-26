@@ -24,11 +24,12 @@
 #   interface when the value is emptied or set to the address it has.
 # - The ingress CIDR parameters accept a value with host bits, such as
 #   10.0.1.5/16. Terraform refuses it.
-# - The secret, the role, the instance profile and the security groups get
-#   names that CloudFormation generates from the stack name. Terraform names
-#   them "<name>-...", with the name cut to 30 characters for the role and the
-#   profile, and with "qdb-" in front of a security group name that would
-#   start with "sg-". The Name tags are the same.
+# - The secrets, the push policy, the role, the instance profile and the
+#   security groups get names that CloudFormation generates from the stack
+#   name. Terraform names them "<name>-...", with the name cut to 30
+#   characters for the policy, the role and the profile, and with "qdb-" in
+#   front of a security group name that would start with "sg-". The Name tags
+#   are the same.
 # - The permissions of the role are part of the role. In Terraform they are a
 #   resource of their own.
 # - A rule that someone adds by hand to the ingest clients group stays.
@@ -38,10 +39,12 @@
 # - A move to another zone or KMS key fails during the update, which is then
 #   rolled back. Terraform refuses it at plan time. When the key setting is
 #   emptied later, Terraform leaves the volumes with the key they have.
+# - A secret that somebody deleted is not made again by an update of the stack.
+#   Terraform makes a new one at the next apply.
 # - The output InstanceId does not exist while the instance is disabled. In
 #   Terraform its value is null.
-# - Security group rules and the instance profile have no tags, because their
-#   CloudFormation types take none. CloudFormation adds aws:cloudformation:
+# - Security group rules, the instance profile and the push policy have no
+#   tags, because their CloudFormation types take none. CloudFormation adds aws:cloudformation:
 #   tags of its own to the other resources.
 # - The root volume gets the tags of the instance at creation only.
 # - The ingest clients group has an egress rule to the loopback range in
@@ -66,6 +69,7 @@ Metadata:
           - ServerSubnetId
           - ServerAvailabilityZone
           - ServerPrivateIp
+          - ServerDnsName
       - Label:
           default: Access (optional, but without a UI source nobody can open Grafana)
         Parameters:
@@ -113,6 +117,8 @@ Metadata:
         default: Availability zone of the subnet
       ServerPrivateIp:
         default: Private IP address (optional)
+      ServerDnsName:
+        default: DNS name of the server (optional)
       ServerRootVolumeSizeGb:
         default: Root volume size (GiB)
       ServerDataVolumeSizeGb:
@@ -136,7 +142,7 @@ Metadata:
       ServerIngestIngressPrefixListId:
         default: Prefix list that may push metrics and logs (optional)
       ServerKmsKeyArn:
-        default: KMS key for the volumes and the secret (optional)
+        default: KMS key for the volumes and the secrets (optional)
       ServerPermissionsBoundaryArn:
         default: Permissions boundary of the server role (optional)
       ServerAlertSnsTopicArn:
@@ -216,6 +222,20 @@ Parameters:
       this value replaces the network interface, also a change to empty. A
       change to the address the server already has fails, because the old
       interface still holds it. [Type: String] [Example: 10.0.1.10]
+
+  # The last label starts with a letter, which tells a name from an address.
+  ServerDnsName:
+    Type: String
+    Default: ""
+    MaxLength: 253
+    AllowedPattern: '^(([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)?$'
+    ConstraintDescription: must be empty or a DNS name without a scheme, a port or a dot at the end
+    Description: >-
+      DNS name that people and nodes use for the server instead of its address.
+      It goes into every URL and into the certificate. Creating the record is
+      up to you. Needed with a certificate of your own. Set it before the first
+      cluster pushes: nodes keep the URL that they were deployed with.
+      [Type: String] [Example: monitoring.example.com]
 
   # The whole numbers below are strings with a pattern, because a Number also
   # accepts 1.5 and 030 and passes them on as typed. The server refuses such a
@@ -316,10 +336,9 @@ Parameters:
     ConstraintDescription: must be empty or an IPv4 CIDR such as 10.0.0.0/16
     Description: >-
       IPv4 CIDR that may push metrics and logs, in addition to members of the
-      ingest clients security group. Leave empty for no CIDR rule. The ports
-      have no authentication and also serve the query APIs, so a source
-      admitted here can read all stored metrics and logs.
-      [Type: String] [Example: 10.0.0.0/16]
+      ingest clients security group. Leave empty for no CIDR rule. A push also
+      needs the token of the push secret. [Type: String]
+      [Example: 10.0.0.0/16]
 
   ServerIngestIngressPrefixListId:
     Type: String
@@ -329,9 +348,8 @@ Parameters:
     Description: >-
       ID of a managed prefix list that may push metrics and logs, in addition
       to members of the ingest clients security group. Leave empty for no
-      prefix list rule. The ports have no authentication and also serve the
-      query APIs, so a source admitted here can read all stored metrics and
-      logs. [Type: String] [Example: pl-xxxxxxxxxxxxxxxxx]
+      prefix list rule. A push also needs the token of the push secret.
+      [Type: String] [Example: pl-xxxxxxxxxxxxxxxxx]
 
   # An alias is refused, as it is by Terraform, where every plan would show a
   # difference.
@@ -342,10 +360,11 @@ Parameters:
     ConstraintDescription: must be empty or a KMS key ARN, not an alias
     Description: >-
       ARN of a customer managed KMS key that encrypts the data volume, the root
-      volume and the secret. Leave empty for the default keys of the account.
+      volume and the secrets. Leave empty for the default keys of the account.
       Decide when the stack is created: the data volume cannot change its key,
-      and an update that tries fails. The key policy must allow the server role
-      and whoever deploys to use the key. [Type: String]
+      and an update that tries fails. The key policy must allow the server
+      role, the roles of the nodes and whoever deploys to use the key.
+      [Type: String]
       [Example: arn:aws:kms:us-east-1:111122223333:key/example]
 
   ServerPermissionsBoundaryArn:
@@ -396,6 +415,7 @@ Rules:
 Conditions:
   IsInstanceEnabled: !Equals [!Ref ServerInstanceEnabled, "true"]
   HasPrivateIp: !Not [!Equals [!Ref ServerPrivateIp, ""]]
+  HasDnsName: !Not [!Equals [!Ref ServerDnsName, ""]]
   HasUiIngressCidr: !Not [!Equals [!Ref ServerUiIngressCidr, ""]]
   HasUiIngressPrefixList: !Not [!Equals [!Ref ServerUiIngressPrefixListId, ""]]
   HasUiIngressSecurityGroup: !Not [!Equals [!Ref ServerUiIngressSecurityGroupId, ""]]
@@ -430,11 +450,8 @@ Resources:
         - Key: Name
           Value: !Sub "${AWS::StackName}-server"
 
-  # Membership is the permission: whoever carries this group may write metrics
-  # and logs. The two ports have no authentication and serve more than the push
-  # APIs: a member can also read everything that is stored, and can call the
-  # operational endpoints of Loki, which flush it or shut its ingester down. It
-  # cannot delete logs, because the image disables the delete API of Loki.
+  # Membership opens the way to the push port, and to nothing else. A push also
+  # needs the token of the push secret, see ServerPushPolicy.
   # Attaching the group to a QuasarDB node opens nothing on that node.
   # The loopback rule stands for "no egress". Without any egress rule here the
   # group would keep EC2's allow-all default and widen the egress of every node
@@ -463,8 +480,8 @@ Resources:
       GroupId: !GetAtt ServerSecurityGroup.GroupId
       Description: Grafana UI
       IpProtocol: tcp
-      FromPort: 3000
-      ToPort: 3000
+      FromPort: 443
+      ToPort: 443
       CidrIp: !Ref ServerUiIngressCidr
 
   ServerUiIngressFromPrefixList:
@@ -474,8 +491,8 @@ Resources:
       GroupId: !GetAtt ServerSecurityGroup.GroupId
       Description: Grafana UI
       IpProtocol: tcp
-      FromPort: 3000
-      ToPort: 3000
+      FromPort: 443
+      ToPort: 443
       SourcePrefixListId: !Ref ServerUiIngressPrefixListId
 
   ServerUiIngressFromSecurityGroup:
@@ -485,89 +502,57 @@ Resources:
       GroupId: !GetAtt ServerSecurityGroup.GroupId
       Description: Grafana UI
       IpProtocol: tcp
-      FromPort: 3000
-      ToPort: 3000
+      FromPort: 443
+      ToPort: 443
       SourceSecurityGroupId: !Ref ServerUiIngressSecurityGroupId
 
   ## Security group rules: ingestion
 
-  # Whoever may push metrics may push logs, so the two ports always get the
-  # same rules.
+  # One port takes the pushes of metrics and of logs.
 
-  ServerPrometheusIngressFromClients:
+  ServerIngestFromClients:
     Type: AWS::EC2::SecurityGroupIngress
     Properties:
       GroupId: !GetAtt ServerSecurityGroup.GroupId
-      Description: Ingestion, prometheus
+      Description: Ingestion
       IpProtocol: tcp
-      FromPort: 9090
-      ToPort: 9090
+      FromPort: 8443
+      ToPort: 8443
       SourceSecurityGroupId: !GetAtt ServerIngestClientSecurityGroup.GroupId
 
-  ServerLokiIngressFromClients:
-    Type: AWS::EC2::SecurityGroupIngress
-    Properties:
-      GroupId: !GetAtt ServerSecurityGroup.GroupId
-      Description: Ingestion, loki
-      IpProtocol: tcp
-      FromPort: 3100
-      ToPort: 3100
-      SourceSecurityGroupId: !GetAtt ServerIngestClientSecurityGroup.GroupId
-
-  ServerPrometheusIngressFromCidr:
+  ServerIngestFromCidr:
     Type: AWS::EC2::SecurityGroupIngress
     Condition: HasIngestIngressCidr
     Properties:
       GroupId: !GetAtt ServerSecurityGroup.GroupId
-      Description: Ingestion, prometheus
+      Description: Ingestion
       IpProtocol: tcp
-      FromPort: 9090
-      ToPort: 9090
+      FromPort: 8443
+      ToPort: 8443
       CidrIp: !Ref ServerIngestIngressCidr
 
-  ServerLokiIngressFromCidr:
-    Type: AWS::EC2::SecurityGroupIngress
-    Condition: HasIngestIngressCidr
-    Properties:
-      GroupId: !GetAtt ServerSecurityGroup.GroupId
-      Description: Ingestion, loki
-      IpProtocol: tcp
-      FromPort: 3100
-      ToPort: 3100
-      CidrIp: !Ref ServerIngestIngressCidr
-
-  ServerPrometheusIngressFromPrefixList:
+  ServerIngestFromPrefixList:
     Type: AWS::EC2::SecurityGroupIngress
     Condition: HasIngestIngressPrefixList
     Properties:
       GroupId: !GetAtt ServerSecurityGroup.GroupId
-      Description: Ingestion, prometheus
+      Description: Ingestion
       IpProtocol: tcp
-      FromPort: 9090
-      ToPort: 9090
+      FromPort: 8443
+      ToPort: 8443
       SourcePrefixListId: !Ref ServerIngestIngressPrefixListId
 
-  ServerLokiIngressFromPrefixList:
-    Type: AWS::EC2::SecurityGroupIngress
-    Condition: HasIngestIngressPrefixList
-    Properties:
-      GroupId: !GetAtt ServerSecurityGroup.GroupId
-      Description: Ingestion, loki
-      IpProtocol: tcp
-      FromPort: 3100
-      ToPort: 3100
-      SourcePrefixListId: !Ref ServerIngestIngressPrefixListId
+  ## Secrets
 
-  ## Grafana admin secret
-
-  # Created without a value. The instance generates the password at first boot
-  # and writes it here, so the password is never in the template or in
+  # All three are created without a value. The instance generates the values at
+  # first boot and writes them here, so none is ever in the template or in
   # user-data.
   # CloudFormation deletes a secret at once, without a recovery window, and has
   # no property to change that, see
   # aws-cloudformation/cloudformation-coverage-roadmap issue 1999. A deleted
   # stack therefore leaves no secret behind, and Terraform is set to do the
   # same.
+
   ServerAdminSecret:
     Type: AWS::SecretsManager::Secret
     DeletionPolicy: Delete
@@ -578,6 +563,31 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub "${AWS::StackName}-grafana-admin"
+
+  # The server's own CA with its key, or the certificate that the operator puts
+  # in its place. Only the server reads it.
+  ServerTlsSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Description: CA or certificate of the QuasarDB monitoring server
+      KmsKeyId: !If [HasKmsKey, !Ref ServerKmsKeyArn, !Ref AWS::NoValue]
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-tls"
+
+  # What a node needs to push: the token and the certificate of the CA.
+  ServerPushSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Description: Push token and CA certificate of the QuasarDB monitoring server
+      KmsKeyId: !If [HasKmsKey, !Ref ServerKmsKeyArn, !Ref AWS::NoValue]
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-push"
 
   ## IAM
 
@@ -618,10 +628,11 @@ Resources:
                   - ec2messages:GetMessages
                   - ec2messages:SendReply
                 Resource: "*"
-              # Keeps an earlier password out of reach. A call that names no
-              # stage gets the current version, which is how the server reads
-              # the secret, so the condition must also hold when the stage is
-              # absent.
+              # Keeps an earlier value out of reach, here and for the TLS
+              # secret. A call that names no stage gets the current version,
+              # which is how the server reads both, so the condition must also
+              # hold when the stage is absent. A call that names a version id
+              # would get any version, so no secret is read by one.
               - Sid: ReadCurrentGrafanaAdminSecret
                 Effect: Allow
                 Action: secretsmanager:GetSecretValue
@@ -629,18 +640,47 @@ Resources:
                 Condition:
                   StringEqualsIfExists:
                     secretsmanager:VersionStage: AWSCURRENT
-              # Only the first boot writes the secret. The README shows how to
-              # take this permission away afterwards.
-              - Sid: WriteGrafanaAdminSecret
+                  "Null":
+                    secretsmanager:VersionId: "true"
+              - Sid: ReadCurrentTlsSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref ServerTlsSecret
+                Condition:
+                  StringEqualsIfExists:
+                    secretsmanager:VersionStage: AWSCURRENT
+                  "Null":
+                    secretsmanager:VersionId: "true"
+              # The server also accepts the token before the current one, which
+              # a node uses until it has read the new one.
+              - Sid: ReadPushSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref ServerPushSecret
+                Condition:
+                  StringEqualsIfExists:
+                    secretsmanager:VersionStage:
+                      - AWSCURRENT
+                      - AWSPREVIOUS
+                  "Null":
+                    secretsmanager:VersionId: "true"
+              # The first boot fills the secrets. Later the server writes only a
+              # new token or CA that an operator asks for, and the CA of a
+              # certificate that the operator brings. The README shows how to
+              # take this permission away.
+              - Sid: WriteServerSecrets
                 Effect: Allow
                 Action: secretsmanager:PutSecretValue
-                Resource: !Ref ServerAdminSecret
+                Resource:
+                  - !Ref ServerAdminSecret
+                  - !Ref ServerTlsSecret
+                  - !Ref ServerPushSecret
               # Secrets Manager uses the key in the name of the caller. The key
               # encrypts the volumes too, but that is no work of the server
-              # role. The context limits the role to this one secret.
+              # role. The context limits the role to these secrets.
               - !If
                 - HasKmsKey
-                - Sid: UseKeyOfGrafanaAdminSecret
+                - Sid: UseKeyOfServerSecrets
                   Effect: Allow
                   Action:
                     - kms:Decrypt
@@ -648,7 +688,10 @@ Resources:
                   Resource: !Ref ServerKmsKeyArn
                   Condition:
                     StringEquals:
-                      kms:EncryptionContext:SecretARN: !Ref ServerAdminSecret
+                      kms:EncryptionContext:SecretARN:
+                        - !Ref ServerAdminSecret
+                        - !Ref ServerTlsSecret
+                        - !Ref ServerPushSecret
                 - !Ref AWS::NoValue
               - !If
                 - HasAlertSnsTopic
@@ -666,6 +709,42 @@ Resources:
     Properties:
       Roles:
         - !Ref ServerRole
+
+  # For the role of a node that pushes. A node reads the current version only,
+  # and never the TLS secret, which holds the key of the CA.
+  ServerPushPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Lets a node push to the QuasarDB monitoring server
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ReadPushSecret
+            Effect: Allow
+            Action: secretsmanager:GetSecretValue
+            Resource: !Ref ServerPushSecret
+            Condition:
+              StringEqualsIfExists:
+                secretsmanager:VersionStage: AWSCURRENT
+              "Null":
+                secretsmanager:VersionId: "true"
+          # Another policy of the role may allow all secrets.
+          - Sid: DenyServerSecrets
+            Effect: Deny
+            Action: secretsmanager:GetSecretValue
+            Resource:
+              - !Ref ServerAdminSecret
+              - !Ref ServerTlsSecret
+          - !If
+            - HasKmsKey
+            - Sid: UseKeyOfPushSecret
+              Effect: Allow
+              Action: kms:Decrypt
+              Resource: !Ref ServerKmsKeyArn
+              Condition:
+                StringEquals:
+                  kms:EncryptionContext:SecretARN: !Ref ServerPushSecret
+            - !Ref AWS::NoValue
 
   ## Network interface
 
@@ -753,6 +832,9 @@ Resources:
               content: |
                 QDB_OBS_NAME=${AWS::StackName}
                 QDB_OBS_ADMIN_SECRET_ID=${ServerAdminSecret}
+                QDB_OBS_TLS_SECRET_ID=${ServerTlsSecret}
+                QDB_OBS_PUSH_SECRET_ID=${ServerPushSecret}
+                QDB_OBS_DNS_NAME=${ServerDnsName}
                 QDB_OBS_ALERT_SNS_TOPIC_ARN=${ServerAlertSnsTopicArn}
                 QDB_OBS_METRICS_RETENTION_DAYS=${ServerMetricsRetentionDays}
                 QDB_OBS_LOGS_RETENTION_DAYS=${ServerLogsRetentionDays}
@@ -793,15 +875,21 @@ Outputs:
 
   GrafanaUrl:
     Description: URL of the Grafana UI.
-    Value: !Sub "http://${ServerNetworkInterface.PrimaryPrivateIpAddress}:3000"
+    Value: !Sub
+      - "https://${Host}"
+      - Host: !If [HasDnsName, !Ref ServerDnsName, !GetAtt ServerNetworkInterface.PrimaryPrivateIpAddress]
 
   RemoteWriteUrl:
     Description: URL to which the nodes push metrics with Prometheus remote write.
-    Value: !Sub "http://${ServerNetworkInterface.PrimaryPrivateIpAddress}:9090/api/v1/write"
+    Value: !Sub
+      - "https://${Host}:8443/api/v1/push"
+      - Host: !If [HasDnsName, !Ref ServerDnsName, !GetAtt ServerNetworkInterface.PrimaryPrivateIpAddress]
 
   LokiPushUrl:
     Description: URL to which the nodes push logs with the Loki push API.
-    Value: !Sub "http://${ServerNetworkInterface.PrimaryPrivateIpAddress}:3100/loki/api/v1/push"
+    Value: !Sub
+      - "https://${Host}:8443/loki/api/v1/push"
+      - Host: !If [HasDnsName, !Ref ServerDnsName, !GetAtt ServerNetworkInterface.PrimaryPrivateIpAddress]
 
   SecurityGroupId:
     Description: ID of the security group of the server.
@@ -814,6 +902,18 @@ Outputs:
   AdminSecretArn:
     Description: ARN of the Secrets Manager secret that holds the Grafana admin password after the first boot.
     Value: !Ref ServerAdminSecret
+
+  TlsSecretArn:
+    Description: ARN of the Secrets Manager secret that holds the server's own CA, or the certificate that the operator puts there.
+    Value: !Ref ServerTlsSecret
+
+  PushSecretArn:
+    Description: ARN of the Secrets Manager secret that holds the push token and the CA certificate, for the settings of every node that pushes.
+    Value: !Ref ServerPushSecret
+
+  PushPolicyArn:
+    Description: ARN of the IAM policy to attach to the role of every node that pushes. It allows reading the push secret.
+    Value: !Ref ServerPushPolicy
 
   DataVolumeId:
     Description: ID of the volume that stores the metrics and logs.
