@@ -326,10 +326,10 @@ aws cloudformation wait stack-update-complete --stack-name qdb-monitoring
 because a build wrote another image id. Do not execute that: it fails, because a
 new instance takes two updates, see [Replace the image](#replace-the-image).
 `Conditional` there is normal for a changed setting, which only restarts the
-server. But it can also stand for a new instance when `ServerPrivateIp` or
-`ServerRootVolumeSizeGb` changed, and these take two updates too. A change set
-keeps the image id that it read when it was made, also when a build ends before
-you execute it.
+server. But it can also stand for a new instance when `ServerSubnetId`,
+`ServerPrivateIp` or `ServerRootVolumeSizeGb` changed, and these take two
+updates too. A change set keeps the image id that it read when it was made, also
+when a build ends before you execute it.
 
 CloudFormation refuses the deployment when the SSM parameter does not exist,
 also when nothing uses the value, because `ServerAmiId` is set or
