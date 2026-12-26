@@ -1382,6 +1382,10 @@ aws ec2 deregister-image --image-id ami-xxxxxxxxxxxxxxxxx --delete-associated-sn
 aws ssm delete-parameter --name /qdb/observability/server/ami-id
 ```
 
+The first command does not show an image that was built with another name
+(`-var name=...`). Put that name in the filter to find it. A parameter that
+you named with `--parameter` is removed in the same way as the third.
+
 ## Make a QuasarDB node observable
 
 Two things: install the node component when the node's image is built, and
