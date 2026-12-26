@@ -1353,17 +1353,36 @@ the CA reach it by themselves. In this order all of them go on pushing:
    secret that covers the old name and the new one. With the server's own CA,
    give the nodes the server's address in place of the name first: its
    certificate covers the address and only one name.
-2. With CloudFormation only: in every stack that imports `ServerAddress`,
+2. Keep the next step away from the nodes.
+
+   With CloudFormation: in every stack that imports `ServerAddress`,
    `GrafanaUrl`, `RemoteWriteUrl` or `LokiPushUrl`, put the present value in
    place of the import, and update the stack. No node changes by that. While a
    stack imports one of the four, the next step fails and is rolled back.
+
+   With OpenTofu or Terraform, when the server and the cluster are in one root:
+   give the cluster the two URLs that its nodes have now, in place of those in
+   the output `ingest`. Otherwise the next step changes the nodes in the same
+   apply. The plan must show no change of a node:
+
+   ```hcl
+   ingest = merge(module.monitoring_server.ingest, {
+     remote_write_url = "https://<present name or address>:8443/api/v1/push"
+     loki_push_url    = "https://<present name or address>:8443/loki/api/v1/push"
+   })
+   ```
+
+   Do the same with `server_address` when your cluster uses it. A cluster in
+   another root that reads `ingest` needs no edit, but do not apply its root
+   before step 4.
+
 3. Set `dns_name` and apply. The server stops and starts. Wait until
    [it is ready](#check-that-the-server-is-ready) and Grafana shows the newest
    metrics and logs of every node. A node that is restarted or replaced before
    that loses data that it still holds back.
 4. Give every node the new name, as `QDB_OBS_SERVER` or in its two URLs, see
    [At deployment](#at-deployment). The stacks of step 2 can import the values
-   again.
+   again, and the cluster of step 2 can take `ingest` as it is.
 
    New user-data alone does not reach a node that is already up: cloud-init
    writes `node.env` only at the first boot. Replace the instance, or make the
