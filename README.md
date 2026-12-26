@@ -644,6 +644,9 @@ follows a change of the secret within 20 minutes. To do it at once:
 sudo systemctl start qdb-observability-push-credential
 ```
 
+The command fails when the secret could not be used, also when the node still
+has files from before. Alloy goes on running either way.
+
 When the secret cannot be read or has another form, the node goes on with the
 files that it has, also after a reboot. A node that never had them sends no
 metrics and no logs: Alloy does not start, and tries again every 15 seconds.

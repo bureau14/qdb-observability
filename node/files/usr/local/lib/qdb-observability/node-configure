@@ -2,10 +2,10 @@
 # Turns /etc/qdb-observability/node.env into the runtime configuration of
 # Alloy and of qdb-stats-collector.
 #
-#   node-configure                  at every boot, before both services
-#   node-configure collector-key    before every start of the collector
-#   node-configure push-credential  before every start of Alloy and every 15
-#                                   minutes
+#   node-configure                          at every boot, before both services
+#   node-configure collector-key            before every start of the collector
+#   node-configure push-credential          before every start of Alloy
+#   node-configure refresh-push-credential  every 15 minutes
 #
 # The settings file is the only input. Whoever deploys the node writes it,
 # for example with cloud-init write_files. See the README for the settings.
@@ -232,6 +232,11 @@ update_push_credential() {
     place_for_alloy "$new/token" "$PUSH/token"
 }
 
+# write_push_credential STATUS_WITH_EARLIER_FILES
+# Ends with the given status when the secret cannot be used and the files of
+# an earlier fetch stay: Alloy must start with them, a refresh must not look
+# like a success.
+#
 # Alloy reads both files again on every request, so new ones take effect
 # without a restart.
 #
@@ -246,6 +251,7 @@ write_push_credential() {
     return 0
   elif [ -s "$PUSH/token" ] && [ -s "$PUSH/ca.crt" ]; then
     warn "cannot use the push secret $secret_id; the token and the CA of an earlier fetch stay"
+    exit "$1"
   else
     die "cannot use the push secret $secret_id, and there is no token and CA of an earlier fetch"
   fi
@@ -312,7 +318,11 @@ case "${1:-}" in
     exit 0
     ;;
   push-credential)
-    write_push_credential
+    write_push_credential 0
+    exit 0
+    ;;
+  refresh-push-credential)
+    write_push_credential 1
     exit 0
     ;;
 esac
