@@ -857,7 +857,8 @@ sudo journalctl -b -u alloy -u qdb-observability-push-credential
 
 A node whose token the server does not accept gets the status 503 on every
 push. Alloy logs that, holds the data back and tries again. The server names
-the address of such a node in the journal of nginx, with `may_push=0`:
+the address of such a node in the journal of nginx, with `may_push=0` and a `uri`
+that ends in `/push`. Any other request without a valid token is there too:
 `sudo journalctl -u nginx`, or the source `monitoring` on the dashboard Logs.
 
 ### The key on the node
