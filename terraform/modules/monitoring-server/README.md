@@ -123,7 +123,10 @@ configuration of a cluster: `server_address`, `remote_write_url`,
 `push_secret_arn` and `push_policy_arn`. `server_address` is the `dns_name`, or
 the private address without one. To read the object from another root through
 `terraform_remote_state`, declare it as an output of your root, because only
-those are visible there. The README of the repository says
+those are visible there. Whoever reads the outputs that way can read the whole
+state. Where that is too much, write the object with `jsonencode` into an SSM
+parameter of the type `String` from your root, and read it in the other root
+with `jsondecode`. The README of the repository says
 [what to do with each value](../../../README.md#at-deployment).
 
 The server signs its certificate with a CA of its own, which browsers do not
