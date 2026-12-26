@@ -1999,8 +1999,9 @@ Mimir gets 40 percent of the memory of the instance as a soft limit.
 ### Log storage: Loki on S3
 
 The bucket makes the logs independent of the server too. Loki uses the storage
-client that Loki 4 makes the default. It keeps everything below a prefix, so that logs and metrics
-can share a bucket, which the older client offers only as an experiment.
+client that Loki 4 makes the default. It keeps everything below a prefix, so
+that logs and metrics can share a bucket, which the older client offers only as
+an experiment.
 
 The write-ahead log, the index that is being built and the working files of
 Loki are in `/var/lib/observability/stores/loki` on the data volume. That
