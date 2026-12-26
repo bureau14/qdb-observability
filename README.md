@@ -333,7 +333,8 @@ changes nothing on it. What it needs:
   data, and the one with the shorter retention would delete the other's. A new
   server can take over the bucket of an earlier one that no longer runs.
 - No lifecycle rule expires objects below `mimir/` or `loki/`. The server
-  deletes them itself when their retention ends.
+  deletes them itself when their retention ends. Only `loki/fake/` may have such
+  a rule, see [Log storage](#log-storage-loki-on-s3).
 - Nothing else is stored below `mimir/` and `loki/`, now or later, except what an
   earlier monitoring server left there.
 - With versioning, a rule deletes old versions and expired delete markers.
@@ -1816,9 +1817,19 @@ Run in a lab with Loki 3.7.11 and a stand-in for S3: a stop uploaded chunk and
 index, and a start on an empty disk then showed the line. Lines that were pushed
 while the bucket was away survived the end of the process on the local disk.
 
-Loki deletes logs from the bucket when their retention ends, and a lifecycle
-rule must not do it: it would also delete the index. The list of what waits for
-its deletion is in the bucket too.
+Loki deletes logs from the bucket when their retention ends, about two hours
+after it has taken them out of the index. The list of what waits for its deletion
+is in the bucket too. A lifecycle rule on all of `loki/` must not do this work:
+it would also delete the index.
+
+Loki finds what to delete in the index. So chunks whose index was lost with the
+data volume stay in the bucket for good: those that were uploaded in about the
+last quarter of an hour before the loss, each with up to an hour of its stream.
+To remove them, give a bucket of your own a rule that expires objects below
+`loki/fake/` only, where Loki keeps the chunks and nothing else. Its time must be
+clearly longer than `logs_retention_days` plus those two hours, for example a
+week longer. Raise it before you raise the retention: otherwise it deletes logs
+that the index still names. The deployment makes no such rule.
 
 Loki gets 20 percent of the memory of the instance as a soft limit.
 
