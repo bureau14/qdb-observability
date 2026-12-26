@@ -84,6 +84,16 @@ check_metadata_rule() {
   nft --check --file "/$SHARE/nftables/instance-metadata.nft"
 }
 
+# With -modules Mimir reads and checks its configuration and exits before it
+# starts. A setting that this version does not know or does not accept fails
+# the build here, and not every start of a deployed server. The values are
+# stand-ins for the ones that server-configure writes.
+check_mimir_configuration() {
+  QDB_OBS_STORES=/var/lib/observability/stores QDB_OBS_BUCKET=bucket \
+    QDB_OBS_REGION=us-east-1 QDB_OBS_METRICS_RETENTION=30d \
+    /usr/local/bin/mimir -config.file=/etc/mimir/config.yml -config.expand-env=true -modules >/dev/null
+}
+
 enable_services() {
   systemctl daemon-reload
   systemctl enable qdb-observability-metadata-access.service
@@ -97,4 +107,5 @@ install_grafana_and_stores
 install_files
 install_device_timeout
 check_metadata_rule
+check_mimir_configuration
 enable_services
