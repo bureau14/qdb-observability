@@ -649,8 +649,11 @@ The node's role needs `secretsmanager:GetSecretValue` on the secret, and
 
 The secret is read before every start of Alloy and every 15 minutes, into the
 files `token` and `ca.crt` in `/var/lib/qdb-observability/push`, which only
-root and Alloy can read. Alloy takes new files without a restart, so a node
-follows a change of the secret within 20 minutes. To do it at once:
+root and Alloy can read. Any process on the node that can use the node's role
+can read the secret itself, see [The key on the node](#the-key-on-the-node).
+
+Alloy takes new files without a restart, so a node follows a change of the
+secret within 20 minutes. To do it at once:
 
 ```sh
 sudo systemctl start qdb-observability-push-credential
