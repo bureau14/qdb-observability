@@ -408,7 +408,7 @@ creates a data volume of 20 GiB (`ServerDataVolumeSizeGb`) and a bucket of its
 own. To use a bucket of yours, also one that the same template creates, set
 `ServerBucketName`.
 
-Five things differ:
+Six things differ:
 
 - Your template reads the SSM parameter and hands the id down, as above. AWS
   does not say whether an update of the outer stack reads a parameter of the
@@ -427,6 +427,12 @@ Five things differ:
   while the bucket of the nested one holds objects, so disable the instance and
   empty the bucket first. To keep the metrics and logs after a removal, give the
   server a bucket of yours from the start.
+- A change set that `aws cloudformation deploy` makes for the outer stack shows
+  the nested one as a single change, and never `ServerInstance`. To see that, make
+  the change set with `aws cloudformation create-change-set` and
+  `--include-nested-stacks`. The change of the nested stack then has a
+  `ChangeSetId`, and `describe-change-set` with that id shows `ServerInstance`.
+  Execute only the change set of the outer stack.
 - The commands below read the outputs of the server's stack, such as
   `BucketName`. Give the outer stack outputs with the same names, or use the
   name of the nested stack, which the outer one shows among its resources. An
