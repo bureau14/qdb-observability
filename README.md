@@ -2011,15 +2011,16 @@ disk.
 [repeat the test](#repeat-the-test) on a test server. The version fails
 when a lost volume costs more than two hours, or when a
 planned replacement loses anything that a node sent. If only the first is wrong,
-for example because `block_ranges_period` is gone, a timer that calls Mimir's documented
-`/ingester/flush` once an hour can take the place of the setting. It has to pass
+for example because `block_ranges_period` is gone, a timer that calls Mimir's
+documented `/ingester/flush` once an hour can take the place of the setting. It
+has to pass
 `wait=true`, or the call returns before the flush is done. The status of the
 answer does not say whether the flush worked, so the timer must check that the
 new block is in the bucket, and call again when it is not. If that is not
 enough, or the classic architecture is gone, the way back is Prometheus on the
-data volume with EBS snapshots, while Loki stays on S3. Neither is built or tested. More
-series than the largest instance that you accept can hold are a reason to leave
-this design too.
+data volume with EBS snapshots, while Loki stays on S3. Neither is built or
+tested. More series than the largest instance that you accept can hold are a
+reason to leave this design too.
 
 By default Mimir asks the bucket only for metrics older than twelve hours, and
 hides new blocks from queries for ten. A server that starts on an empty volume
@@ -2231,8 +2232,8 @@ A query for metrics may hold 256 MiB of memory. A larger one fails with an error
 that names the limit, so that it does not take the memory that the server needs to
 record. Mimir runs a query over more than a day as one query for each day, and the
 limit holds for each of them. It runs four at a time, which together hold about
-1 GiB at the most, and the others wait. Choose a shorter time or fewer series, or raise
-`max_estimated_memory_consumption_per_query` in the same way.
+1 GiB at the most, and the others wait. Choose a shorter time or fewer series,
+or raise `max_estimated_memory_consumption_per_query` in the same way.
 
 What the default instance used under the load of
 [that test](#what-a-lost-or-a-replaced-server-costs), with 65,778 series and
