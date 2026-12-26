@@ -2111,7 +2111,8 @@ instance at first boot and stored in AWS Secrets Manager secrets that the
 template creates empty. They are in no template, no state file and no
 user-data. The instance role may read these three secrets and write new values
 into them. A firewall rule on the instance lets only root, Grafana, Mimir and
-Loki use the role. The write permission is rarely needed after the first boot, so
+Loki use the role. If the rule cannot be loaded, nginx and Alloy do not start.
+The write permission is rarely needed after the first boot, so
 "Sign in to Grafana" shows how to take it away.
 
 The CA and the token have secrets of their own because their readers differ:
