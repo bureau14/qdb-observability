@@ -330,16 +330,41 @@ apply_through_unit() {
   systemctl restart "$UNIT" || die "the new secret is stored but not in use, see: journalctl -u $UNIT"
 }
 
+# secret_holds SECRET_ID FILE [STAGE]
+secret_holds() {
+  [ "$(read_secret "$1" "${3:-}")" = "$(cat "$2")" ]
+}
+
+# Secrets Manager can answer with an old value for a moment after a write. The
+# unit would then apply that one, so a rotation first waits for its own, and
+# afterwards looks at what the unit made of it.
+STALE="the new secret is stored but not in use yet, run in a minute: systemctl restart $UNIT"
+
+push_rotation_is_visible() {
+  secret_holds "$push_secret_id" "$WORK/push.json" &&
+    secret_holds "$push_secret_id" "$WORK/previous-push.json" AWSPREVIOUS
+}
+
+# nginx_has_token FILE
+nginx_has_token() {
+  grep -qiFf "$1" "$TLS/push-tokens.conf"
+}
+
 rotate_push() {
   lock_push_secret
   push_secret=$(read_secret "$push_secret_id") || die "cannot read the secret $push_secret_id, or it has no value yet"
   new_token >"$WORK/token"
   printf '%s' "$push_secret" | field ca >"$WORK/ca.crt"
   json_of token="$WORK/token" ca="$WORK/ca.crt" >"$WORK/push.json"
+  printf '%s' "$push_secret" >"$WORK/previous-push.json"
+  # A secret that somebody broke by hand has no token that could go on.
+  token_in "$push_secret" >"$WORK/previous-token" 2>/dev/null || cp "$WORK/token" "$WORK/previous-token"
   write_secret "$push_secret_id" "$WORK/push.json" || die "cannot write the secret $push_secret_id"
+  try_for 60 push_rotation_is_visible || die "$STALE"
   # The unit takes the lock itself.
   unlock_push_secret
   apply_through_unit
+  nginx_has_token "$WORK/token" && nginx_has_token "$WORK/previous-token" || die "$STALE"
   echo "server-tls: the server accepts the new push token and the one before it"
 }
 
@@ -347,7 +372,9 @@ rotate_push() {
 rotate_ca() {
   new_ca >"$WORK/tls.json"
   write_secret "$tls_secret_id" "$WORK/tls.json" || die "cannot write the secret $tls_secret_id"
+  try_for 60 secret_holds "$tls_secret_id" "$WORK/tls.json" || die "$STALE"
   apply_through_unit
+  cmp -s "$WORK/new-ca.crt" "$TLS/ca.crt" || die "$STALE"
   echo "server-tls: the server has a new CA"
 }
 
