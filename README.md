@@ -396,8 +396,9 @@ While a certificate is refused, the server also takes no new push token.
 
 The server keeps no certificate on its disk, so after a boot there is no old one.
 nginx then does not start while the certificate does not fit its key or
-`ca_certificate` is refused. A certificate that has expired, or has the wrong name
-or CA, is used with a warning in the journal, so that you can open Grafana. The nodes refuse it and hold their data back.
+`ca_certificate` is refused. A certificate that has expired, or has the wrong
+name or CA, is used with a warning in the journal, so that you can open Grafana.
+The nodes refuse it and hold their data back.
 
 The nodes learn of another CA through the push secret, within 20 minutes.
 Until then they refuse the new certificate, hold their data back and send it
@@ -1027,8 +1028,9 @@ stop, and the recovery two minutes after the start.
   in a log and "Server certificate needs attention" have the label `host` in place
   of `instance`. They share the message of their cluster, and a silence for them
   needs the label `host`. The first alert waits 30 seconds for others, and
-  changes to the group follow at most every two minutes. An alert that comes and goes within those times may send no
-  message. An alert that keeps firing is repeated every four hours.
+  changes to the group follow at most every two minutes. An alert that comes and
+  goes within those times may send no message. An alert that keeps firing is
+  repeated every four hours.
 - Delivery is at least once. When the server stops abruptly, Grafana can lose
   the record of what it sent and send it again, so a consumer must accept a
   repeated message.
