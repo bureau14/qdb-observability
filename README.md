@@ -946,8 +946,11 @@ The new server can also take over the metrics and logs: deploy it with the old
 one's `bucket_name`. Two servers must never share a bucket, so stop the old one
 for good before, as shown in
 [Check that everything is in the bucket](#check-that-everything-is-in-the-bucket),
-and set its `instance_enabled` to `false`. What only Grafana's database holds,
-such as users, stays behind, see [The data volume](#the-data-volume).
+and set its `instance_enabled` to `false`. **Give the new server the
+`metrics_retention_days` and `logs_retention_days` of the old one when you deploy
+it.** From its first start it deletes what is older than its own values, and the
+default is 30 days. What only Grafana's database holds, such as users, stays
+behind, see [The data volume](#the-data-volume).
 
 A bucket that the old deployment created still belongs to it. **Never empty that
 bucket when you remove the old deployment**, and follow "To keep a bucket that
