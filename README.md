@@ -1507,7 +1507,7 @@ protection that a removal must first take away.
 
 For CloudFormation, a stack policy refuses updates that replace or delete the
 volume, the secrets or the bucket, and termination protection refuses the
-deletion of the stack:
+deletion of the stack. Run this from the root of the repository:
 
 ```
 aws cloudformation set-stack-policy --stack-name qdb-monitoring \
