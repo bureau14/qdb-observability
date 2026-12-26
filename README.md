@@ -1644,17 +1644,26 @@ A node reaches only port 8443, because the security group of the server admits
 it to nothing else. What the server itself would answer on the other ports is
 checked with `--all-ports`: Grafana's port must serve no plain HTTP, and the
 ports of Grafana, Mimir, Loki and Alloy must refuse a connection. For
-the time of that check, both sides must allow every TCP port. A group of the node
+the time of that check, both sides must allow these ports. A group of the node
 itself must let it out to them; the group of the test fixture does. And the group
 of the server must admit the node:
 
 ```
-rule=(--group-id <security_group_id> --protocol tcp --port 0-65535 \
-  --cidr <address of the node>/32)
-aws ec2 authorize-security-group-ingress "${rule[@]}"
+ports=(443 3000 3100 7946 9009 9090 9095 9096 12345)
+rule=(--group-id <security_group_id> --protocol tcp \
+  --cidr <private address of the node>/32)
+for port in "${ports[@]}"; do
+  aws ec2 authorize-security-group-ingress "${rule[@]}" --port "$port"
+done
 # Run the check as above, with "python3 - --all-ports" in the command.
-aws ec2 revoke-security-group-ingress "${rule[@]}"
+for port in "${ports[@]}"; do
+  aws ec2 revoke-security-group-ingress "${rule[@]}" --port "$port"
+done
 ```
+
+Take the rules away also when the check failed. When the first loop says that
+the rule for a port already exists, it was there before: leave that port out
+of the second loop.
 
 ## Test fixtures
 
