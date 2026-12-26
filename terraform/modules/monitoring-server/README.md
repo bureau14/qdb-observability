@@ -86,8 +86,13 @@ By default the module runs the last image that
 provider. The script writes the image's id to an SSM parameter, which every
 plan reads. Without it the plan stops with
 `reading SSM Parameter (/qdb/observability/server/ami-id): couldn't find resource`:
-[build the image](../../../README.md#build-the-server-image) first, or set
+no image was recorded under this name in this account and region. Usually none
+was built there, or the build could not write the parameter and said so.
+[Build the image](../../../README.md#build-the-server-image) first, or set
 `ami_id`.
+
+When the plan stops with `Your query returned no results`, the image that the
+parameter or `ami_id` names is not in this region or was removed.
 
 After another build, the next apply replaces the instance, whatever else it
 changes. The data volume, the bucket and the address stay. To decide yourself
