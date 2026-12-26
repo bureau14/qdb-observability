@@ -83,8 +83,9 @@ never set it must set 50 before it takes this version, or the `apply` fails.
 
 By default the module runs the last image that
 `packer/monitoring-server/build.sh` built in the account and region of its
-provider. The script writes the image's id to an SSM parameter, which every
-plan reads. Without it the plan stops with
+provider. The script writes the image's id to an SSM parameter, which a plan
+reads unless `ami_id` is set or `instance_enabled` is `false`. Without it the
+plan stops with
 `reading SSM Parameter (/qdb/observability/server/ami-id): couldn't find resource`:
 no image was recorded under this name in this account and region. Usually none
 was built there, or the build could not write the parameter and said so.
