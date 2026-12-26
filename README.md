@@ -1466,10 +1466,11 @@ runs goes on writing into its bucket, once more when it stops:
 
 1. Detach the ingest clients security group from every node and the push policy
    from every role. AWS deletes neither while it is in use. The same holds for
-   the server's security group while a rule of another group names it.
-   OpenTofu and Terraform notice this only after they have deleted a part of
-   the rest. CloudFormation refuses at once to delete a stack whose exports
-   another stack imports.
+   the server's security group while a rule of another group in the same VPC
+   names it. A rule in a peered VPC does not hold the group back, but it stays
+   behind: delete it there. OpenTofu and Terraform notice what is in use only
+   after they have deleted a part of the rest. CloudFormation refuses at once to
+   delete a stack whose exports another stack imports.
 2. Remove the instance alone: set `instance_enabled` to `false`, or
    `ServerInstanceEnabled` to `"false"`, and apply or deploy.
 3. Delete the metrics and logs in the bucket. **Not when another server has
@@ -1620,7 +1621,8 @@ A node needs three things of the server's deployment:
 1. The network, in one of two ways:
    - Attach the group `ingest_client_security_group_id` to the node. Its
      members may open port 8443 of the server. The group allows that one way
-     out and nothing in, so it widens nothing else on the node.
+     out and nothing in, so it widens nothing else on the node. It belongs to
+     the VPC of the server, and the node must be in that VPC too.
    - Or attach nothing and write two rules for a group that the node has
      already, both for TCP port 8443: ingress on the server's group
      `security_group_id` from your group, and egress on your group to the
@@ -1631,6 +1633,13 @@ A node needs three things of the server's deployment:
    Secrets Manager on TCP port 443, which the subnet reaches through a NAT
    gateway or a VPC endpoint. A node that cannot read the push secret sends
    nothing at all.
+
+   A node in a peered VPC of the same region uses the second way, once the
+   peering is active and both VPCs have routes for it. Between regions a rule
+   cannot name a group: open the server to the addresses of the nodes with
+   `ingest_ingress_cidr`, and allow the way out to the server's address on a
+   group of the node. A node in another AWS account is not covered, because it
+   may not read the push secret.
 
 2. The permission: attach the policy `push_policy_arn` to the node's role.
 3. The values: write `/etc/qdb-observability/node.env`, for example with
