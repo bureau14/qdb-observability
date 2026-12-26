@@ -149,16 +149,23 @@ resource "aws_security_group" "server" {
 
 # Membership opens the way to the push port, and to nothing else. A push also
 # needs the token of the push secret, see aws_iam_policy.push.
-# The group has no rules of its own, so attaching it to a QuasarDB node opens
-# nothing on that node and widens none of its egress. The empty lists make
-# Terraform remove any rule that is added by hand. The server group must not
-# have them: they would remove its separate rules.
+# Attaching the group to a QuasarDB node opens nothing on that node, and lets
+# the node out to that one port of the server. The rules are inline, so that
+# Terraform removes any other rule that is added by hand. The server group must
+# not have inline rules: they would remove its separate ones.
 resource "aws_security_group" "ingest_clients" {
   name_prefix = "${local.group_name_prefix}-ingest-clients-"
   description = "Clients that may push metrics and logs to the QuasarDB monitoring server"
   vpc_id      = var.vpc_id
   ingress     = []
-  egress      = []
+
+  egress {
+    description     = "Ingestion"
+    protocol        = "tcp"
+    from_port       = 8443
+    to_port         = 8443
+    security_groups = [aws_security_group.server.id]
+  }
 
   tags = merge(var.tags, { Name = "${var.name}-ingest-clients" })
 }
