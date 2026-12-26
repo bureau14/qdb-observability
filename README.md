@@ -2045,10 +2045,12 @@ What to know when reading an alert:
   for 24 hours. Create a silence for its `instance` label before you remove
   it. After those 24 hours the host is forgotten and the alert resolves, with
   the annotation `grafana_state_reason: MissingSeries`: it is no longer
-  watched, not repaired. The last host with `qdbd` of all clusters is an
-  exception, and so is the last one with `qdb_rest`: "QuasarDB node down" or
-  "QuasarDB REST API down" goes on after the 24 hours, until another such host
-  reports. Let the silence last until then.
+  watched, not repaired. There is one exception: no host with `qdbd` is left in
+  any cluster, for example after the removal of the only cluster. Then "QuasarDB
+  node down" goes on after the 24 hours for every host that stopped at about the
+  same time as the last one, until another host with `qdbd` reports. The same
+  holds for `qdb_rest` and "QuasarDB REST API down". Let the silences of all
+  these hosts last until then.
 - **Labels.** `severity` is `critical` or `warning`. `category` is
   `availability`, `database`, `rest`, `host`, `log` or `monitoring`.
 - **Server certificate needs attention.** The server warns once a day while your
