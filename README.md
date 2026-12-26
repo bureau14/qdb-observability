@@ -1277,15 +1277,21 @@ before the first metrics and logs are in: give it a few minutes more.
 
 ### Check what a node may do
 
-`check_ingestion.py` runs on a node and checks that the node can push and can
-do nothing else. A push without a token or with a wrong one must be refused,
-and so must every request with the token that is not a push, such as a query.
-It takes the address, the token and the CA from the settings of Alloy and must
-run as root. Its pushes are empty, so it stores nothing.
+`check_ingestion.py` runs on a node and checks what the push port lets it do.
+An empty push with the token must reach Mimir and Loki, and one without a
+token or with a wrong one must be refused. So must a GET with the token of each
+path in a sample: queries, other ways to push, and the settings, the state and
+the metrics of the stores. That data arrives is what `check_server.py` with
+`--expect-qdbd-nodes` shows.
+
+The script takes the address, the token and the CA from the settings of Alloy
+and must run as root. Its pushes are empty, so no series and no log line of
+the node is stored.
 
 The script is one file and a node has no copy of it. This sends it to the node
-with Run Command, runs it there and prints the result. Nothing stays on the
-node:
+with Run Command, runs it there and prints the result. Run it from the root of
+the repository. Nothing is installed on the node; SSM Agent keeps its usual
+record of the command:
 
 ```
 node=<instance id of a node>

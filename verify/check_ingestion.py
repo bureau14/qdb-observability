@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks, from a node, that it can push to the monitoring server and do nothing else.
+"""Checks, from a node, what the push port of the monitoring server lets it do.
 
     sudo python3 check_ingestion.py [--all-ports]
 
@@ -8,8 +8,13 @@ can read the push token. The address of the server, the token and the CA are
 those that Alloy uses, so there is nothing to pass on. The file needs no
 other file of the repository; the README shows how to run it on a node.
 
-The pushes that it sends are empty, so nothing is stored. The server refuses
-many of them, as it should, and logs each of those in the journal of nginx.
+An empty push with the token must reach the stores. One without a token or
+with a wrong one must be refused, and so must a GET with the token of each path
+in a sample. That data arrives is what check_server.py shows.
+
+The pushes are empty, so no series and no log line of the node is stored. The
+server logs the refused requests in the journal of nginx and sends these lines
+to Loki, where they count as warnings of the monitoring server.
 
 With --all-ports it also checks that Grafana's port serves no plain HTTP and
 that the server's other ports are closed. For that the security group of the
@@ -304,7 +309,7 @@ def push_checks(p):
     return [
         (f"POST {p.path} without a token is refused", lambda s: check_push_without_token(s, p)),
         (f"POST {p.path} with a wrong token is refused", lambda s: check_push_with_wrong_token(s, p)),
-        (f"POST {p.path} with the token is accepted", lambda s: check_push(s, p)),
+        (f"POST {p.path} with the token reaches the store", lambda s: check_push(s, p)),
         (f"GET {p.path} is refused", lambda s: check_read(s, p.path, 403)),
         *[
             (f"POST {path} is a plain push", lambda s, path=path: check_push_to(s, p, path))
