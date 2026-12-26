@@ -124,6 +124,7 @@ Resources:
           Ebs:
             VolumeType: gp3
             Encrypted: true
+            DeleteOnTermination: true
       # Plug, part 3, the values. The README lists all settings of node.env. A
       # node of a secured cluster also needs QDB_OBS_USER_SECURITY_SECRET_ID,
       # and its role the right to read that secret.
