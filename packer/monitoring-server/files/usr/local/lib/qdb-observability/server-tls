@@ -106,7 +106,8 @@ sign_server_certificate() {
     -addext "keyUsage=critical,digitalSignature" \
     -addext "extendedKeyUsage=serverAuth" \
     -addext "subjectAltName=IP:$address${dns_name:+,DNS:$dns_name}" \
-    -keyout "$WORK/server.key" -out "$WORK/server.crt"
+    -keyout "$WORK/server.key" -out "$WORK/server.crt" ||
+    die "cannot sign a certificate with ca_certificate and ca_private_key of the TLS secret"
 }
 
 # Loads both files as nginx does: the key must fit the first certificate, and
@@ -385,19 +386,29 @@ rotate_ca() {
 
 # --- main ------------------------------------------------------------------------
 
+# finish STATUS
+# Every failure leaves a line that starts with "server-tls: ", also that of a
+# command that only has a message of its own, and a timeout of the unit. An
+# alert rule looks for such lines in the journal.
+finish() {
+  rm -rf "$WORK"
+  [ "$1" -eq 0 ] || warn "stopped with exit status $1"
+}
+
 [ -r "$SETTINGS" ] || die "$SETTINGS is missing; the deployment writes it through cloud-init"
 tls_secret_id=$(setting QDB_OBS_TLS_SECRET_ID '')
 push_secret_id=$(setting QDB_OBS_PUSH_SECRET_ID '')
 [ -n "$tls_secret_id" ] || die "QDB_OBS_TLS_SECRET_ID is not set"
 [ -n "$push_secret_id" ] || die "QDB_OBS_PUSH_SECRET_ID is not set"
 
+WORK=''
+trap 'finish $?' EXIT
+# A POSIX shell need not run the EXIT trap when a signal ends it.
+trap 'exit 1' HUP INT TERM
 umask 077
 install -d -m 0755 "$RUN"
 install -d -m 0700 "$TLS"
 WORK=$(mktemp -d "$RUN/tls-work.XXXXXX")
-trap 'rm -rf "$WORK"' EXIT
-# A POSIX shell need not run the EXIT trap when a signal ends it.
-trap 'exit 1' HUP INT TERM
 
 case "${1:-}" in
   apply) apply ;;
