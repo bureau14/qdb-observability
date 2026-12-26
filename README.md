@@ -557,10 +557,22 @@ tofu apply -replace=module.monitoring_server.aws_ebs_volume.data \
 
 The instance is in the command because it is stopped before its volume is
 detached, and nothing would start it again. CloudFormation does not notice that a
-volume is lost, so an update of the stack does not make a new one. Deploy a
-second server with the bucket of the old one there, as in
-[Move to another zone](#move-to-another-zone), in the same zone if you like. It
-has an address, a CA and a push token of its own, so every node needs its values.
+volume is lost, so an update of the stack does not make a new one. There, a
+second server takes over the bucket of the old one:
+
+1. Set `ServerInstanceEnabled` of the old stack to `"false"`, and see in EC2 that
+   its instance is terminated. Two servers must never share a bucket. Skip the
+   check of the uploads: what was not in the bucket is gone with the volume.
+2. Deploy the second server with the old bucket as its `ServerBucketName`, as in
+   [Move to another zone](#move-to-another-zone), in the same zone if you like. It
+   has an address, a CA and a push token of its own, so every node needs its
+   values.
+3. The bucket can still belong to the old stack. Never empty it, also not when you
+   remove that stack.
+
+With `prevent_destroy` on the volume, see [Protect the data](#protect-the-data),
+OpenTofu and Terraform refuse the command above while the volume is in their
+state. Take the block of the volume out of `protect_override.tf` first.
 
 **The size.** 20 GiB is a size to start with. It is far more than the test needed:
 with 65,778 series and 12,000 log lines a minute, Mimir, Loki and Grafana together
