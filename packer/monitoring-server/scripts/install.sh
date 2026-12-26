@@ -84,8 +84,8 @@ install_device_timeout() {
     "/etc/systemd/system/$unit.d/qdb-observability.conf"
 }
 
-# A rule that does not load would leave the metadata service open, which
-# nothing on a running server reports loudly. Better that the build fails.
+# With a rule that does not load, nginx and Alloy stay down. Better that the
+# build fails.
 check_metadata_rule() {
   nft --check --file "/$SHARE/nftables/instance-metadata.nft"
 }

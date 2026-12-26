@@ -2,10 +2,12 @@
 Description=Limit the instance metadata service to root and Grafana
 Documentation=https://github.com/bureau14/qdb-observability
 # Before any network, like nftables.service of Debian, so that no service
-# runs without the rule.
+# runs without the rule. The two services that take input from the network and
+# must be kept out require this unit: when the rule does not load, they stay
+# down. A requirement only holds together with an order, so both are named.
 DefaultDependencies=no
 Wants=network-pre.target
-Before=network-pre.target shutdown.target
+Before=network-pre.target nginx.service alloy.service shutdown.target
 Conflicts=shutdown.target
 
 [Service]
@@ -16,3 +18,4 @@ ExecStop=/usr/sbin/nft delete table inet qdb_observability
 
 [Install]
 WantedBy=sysinit.target
+RequiredBy=nginx.service alloy.service
