@@ -2431,8 +2431,8 @@ is current when the image is built.
   certificate of your own.
 - The server and Grafana's database stay in one availability zone, on one EBS
   volume without a backup, see [The data volume](#the-data-volume). The metrics
-  and logs are in S3, except for the newest, up to about an hour and a half of
-  them.
+  and logs are in S3, except for the newest: up to about an hour and a half of
+  them, and more while the bucket is out of reach.
 - Alerts go to a standard SNS topic only, not to a FIFO topic.
 - Debian 13 only.
 - Dashboards and alert rules change with a new image, not at run time.
