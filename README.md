@@ -2216,6 +2216,46 @@ Not run on AWS:
 - 300,000 series, which is the limit of the server.
 - A customer managed KMS key for the bucket, and a bucket that is passed in.
 
+#### Repeat the test
+
+Use a test server that has run for at least three hours, with a node that pushes
+to it and logs every minute. **This deletes metrics and logs of that server.** It
+finds what is missing to the minute, without the generator of the test above.
+
+1. Lose what the volume holds, about two minutes before a half hour, such as at
+   12:28. Mimir then holds the most. Paste the block into a
+   [shell](#get-a-shell) on the server as a whole: a store that is killed starts
+   again after five seconds, and would then upload what it finds on the volume.
+
+   ```sh
+   sudo systemctl kill --signal=SIGKILL mimir loki &&
+     sudo systemctl stop mimir loki &&
+     sudo find /var/lib/observability/stores/mimir \
+       /var/lib/observability/stores/loki -mindepth 1 -delete &&
+     sudo systemctl start mimir loki
+   ```
+
+2. Wait five minutes. Then run these two queries in Explore in Grafana, the first
+   with the datasource Prometheus and the second with Loki, over the last six
+   hours and with a step of `1m`. Put the name of the node in the place of
+   `NODE`:
+
+   ```
+   count_over_time(up{job="node", instance="NODE"}[1m])
+   ```
+
+   ```
+   sum by (source, level) (count_over_time({host="NODE"}[1m]))
+   ```
+
+   The metrics have four samples a minute. The hole that ends at the moment of
+   the kill is what was lost. Each stream of logs has a hole of its own, or none,
+   and only one that logs every minute shows it. The moment is close to the worst
+   for the metrics. For the logs it is a random one.
+
+3. For the planned replacement, [replace the image](#replace-the-image) and run
+   the two queries again for the time around it. There must be no new hole.
+
 ### Grafana's database: on the data volume
 
 Grafana keeps its database, a single SQLite file, on a small EBS volume. There is
