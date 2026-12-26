@@ -446,8 +446,11 @@ yourself first, in a [shell](#get-a-shell) on the server:
    curl http://127.0.0.1:3100/ready
    ```
 
-   When it does not, run `sudo systemctl start mimir loki` and wait until it does.
-   The steps below do not notice a store that never ran.
+   Loki counts 15 seconds from the first time that it is asked, and until then
+   answers `Ingester not ready: waiting for 15s after being ready`: ask it once
+   more after that time. When a store does not answer at all, run
+   `sudo systemctl start mimir loki` and wait until both print `ready`. The
+   steps below do not notice a store that never ran.
 
 2. Stop nginx, so that the nodes hold back what they have, then Grafana, then
    the stores. The second command returns when the uploads are done:
