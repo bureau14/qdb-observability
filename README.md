@@ -302,6 +302,27 @@ aws cloudformation deploy --stack-name qdb-monitoring \
 The AWS CLI reads a parameter list as JSON only, hence the conversion with
 [yq](https://github.com/mikefarah/yq).
 
+This command changes the stack at once. For an update of a stack that exists,
+look at the changes first. Add `--no-execute-changeset` to the command: it then
+only makes a change set, and prints a command with its ARN. The first command
+below shows the changes, the second makes them:
+
+```
+aws cloudformation describe-change-set --change-set-name <ARN> --output table \
+  --query 'Changes[].ResourceChange.[LogicalResourceId,Action,Replacement]'
+aws cloudformation execute-change-set --change-set-name <ARN>
+aws cloudformation wait stack-update-complete --stack-name qdb-monitoring
+```
+
+`Modify` and `True` beside `ServerInstance` mean a new instance, most often
+because a build wrote another image id. Do not execute that: it fails, because a
+new instance takes two updates, see [Replace the image](#replace-the-image).
+`Conditional` there is normal for a changed setting, which only restarts the
+server. But it can also stand for a new instance when `ServerPrivateIp` or
+`ServerRootVolumeSizeGb` changed, and these take two updates too. A change set
+keeps the image id that it read when it was made, also when a build ends before
+you execute it.
+
 CloudFormation refuses the deployment when the SSM parameter does not exist,
 also when nothing uses the value, because `ServerAmiId` is set or
 `ServerInstanceEnabled` is `"false"`. Then set `ServerAmiParameterName` to any
@@ -1051,9 +1072,9 @@ takes two updates: first `ServerInstanceEnabled` set to `"false"`, then
 **With CloudFormation, a build also affects updates that are not about the
 image.** Every update reads the SSM parameter again. After a build, an update
 that only changes the retention therefore tries to replace the instance too. It
-fails, and is rolled back. Either replace the image first, with the two updates,
-or keep the running image: set `ServerAmiId` to its id, which this prints, in
-the same update:
+fails, and is rolled back. A [change set](#cloudformation) shows this before.
+Either replace the image first, with the two updates, or keep the running
+image: set `ServerAmiId` to its id, which this prints, in the same update:
 
 ```
 aws ec2 describe-instances --query 'Reservations[0].Instances[0].ImageId' \
