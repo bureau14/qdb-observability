@@ -146,8 +146,9 @@ aws secretsmanager get-secret-value --query SecretString --output text \
 ```
 
 Open the address that `tofu output -raw grafana_url` prints, and sign in. The
-folder "QuasarDB" has the dashboards. They stay empty until a cluster pushes,
-see [Access](#access). When Grafana does not answer after five minutes, see
+folder "QuasarDB" has the dashboards. Until a cluster pushes, see
+[Access](#access), only those for nodes and logs show something: the server
+itself, as the cluster `monitoring`. When Grafana does not answer after five minutes, see
 [Check that the server is ready](../../../README.md#check-that-the-server-is-ready).
 
 ## Inputs
