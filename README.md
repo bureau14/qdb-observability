@@ -134,7 +134,11 @@ it. Delete it or move it away.
 
 The script removes no older image.
 When the build succeeds and the parameter cannot be written, the script fails
-and names the image, which is complete and can be used by its id.
+and names the image, which is complete and can be used by its id. AWS checks
+the id before the parameter changes, which can take minutes. The script waits
+for up to 5 minutes and also fails when it cannot confirm the new value by
+then. The parameter can still change after that: read it again with the
+command that the script prints before you deploy.
 
 The image holds Grafana, Mimir for the metrics, Loki for the logs and Grafana
 Alloy at the versions set in `monitoring-server.pkr.hcl`, and the nginx of

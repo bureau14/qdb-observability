@@ -75,21 +75,23 @@ stored_image() {
 # publish_image IMAGE_ID
 # For this data type AWS checks that the image exists, but only after the
 # call has returned, and drops a value that it refuses without an error. So
-# what counts is the value that is read back.
+# what counts is the value that is read back. The check can take minutes.
 publish_image() {
   aws ssm put-parameter --region "$REGION" --name "$PARAMETER" --type String \
     --data-type aws:ec2:image --value "$1" --overwrite >/dev/null ||
     fail "the image $1 is built, but its id cannot be written to $PARAMETER"
-  for _ in $(seq 30); do
+  echo "build.sh: waiting up to 5 minutes until $PARAMETER holds $1" >&2
+  for _ in $(seq 60); do
     # On a first build the parameter does not exist until AWS has checked it.
-    if [ "$(stored_image 2>/dev/null)" = "$1" ]; then
-      return 0
-    fi
-    sleep 2
+    stored=$(stored_image 2>"$WORK_DIR/read-error") || stored=
+    [ "$stored" != "$1" ] || return 0
+    sleep 5
   done
-  # Shows the value that is there instead, or why it cannot be read.
-  stored_image >&2 || true
-  fail "the image $1 is built, but $PARAMETER does not hold its id after a minute"
+  # Why the last read failed, if it did.
+  cat "$WORK_DIR/read-error" >&2
+  fail "the image $1 is built, but it is not confirmed that $PARAMETER holds its id.
+The last read gave: ${stored:-no value}. The parameter can still change. Read it again later with
+  aws ssm get-parameter --region $REGION --name $PARAMETER --query Parameter.Value --output text"
 }
 
 case "${1:-}" in
