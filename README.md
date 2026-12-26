@@ -156,7 +156,10 @@ come before all others:
 The first writes the id to the parameter that you name. A deployment reads it
 when `ami_ssm_parameter_name` or `ServerAmiParameterName` has that name. The
 second writes no parameter. Deploy its image by the id that the script prints,
-with `ami_id` or `ServerAmiId`.
+with `ami_id` or `ServerAmiId`. When no build has written the default parameter
+in this account and region yet, CloudFormation also needs
+`ServerAmiParameterName` set to an image parameter that exists, see
+[CloudFormation](#cloudformation).
 
 The image holds Grafana, Mimir for the metrics, Loki for the logs and Grafana
 Alloy at the versions set in `monitoring-server.pkr.hcl`, and the nginx of
