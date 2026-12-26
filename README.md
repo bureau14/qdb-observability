@@ -2040,7 +2040,8 @@ What to know when reading an alert:
   "Host not reporting" it means that nothing arrives from the host, and says
   nothing about `qdbd` itself.
 - **Missing data is no recovery.** When the data behind a firing alert stops,
-  the alert keeps firing until the data is back, for up to a day.
+  the alert keeps firing until the data is back, for up to a day, or longer in
+  the exception that the next point describes.
 - **Planned removal.** A host that is removed on purpose is reported as down
   for 24 hours. Create a silence for its `instance` label before you remove
   it. After those 24 hours the host is forgotten and the alert resolves, with
@@ -2049,8 +2050,9 @@ What to know when reading an alert:
   any cluster, for example after the removal of the only cluster. Then "QuasarDB
   node down" goes on after the 24 hours for every host that stopped at about the
   same time as the last one, until another host with `qdbd` reports. The same
-  holds for `qdb_rest` and "QuasarDB REST API down". Let the silences of all
-  these hosts last until then.
+  holds for `qdb_rest` and "QuasarDB REST API down", and for every other alert on
+  the metrics of `qdbd` or `qdb_rest` that was firing for such a host. Let the
+  silences of all these hosts last until then.
 - **Labels.** `severity` is `critical` or `warning`. `category` is
   `availability`, `database`, `rest`, `host`, `log` or `monitoring`.
 - **Server certificate needs attention.** The server warns once a day while your
