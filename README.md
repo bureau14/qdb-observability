@@ -249,9 +249,15 @@ The plan also fails when the data volume cannot have what you ask for:
 `data_volume_iops`.
 
 The plan also fails with `couldn't find resource` when the SSM parameter does
-not exist, because no image was built in this account and region. It is not
+not exist: no image was recorded under this name in this account and region.
+Usually none was built there, or the build could not write the parameter. It is not
 read while `ami_id` is set or `instance_enabled` is `false`. The parameter must
 have the type `String` and hold one image id, or the plan fails too.
+
+`Your query returned no results` means that the image that the parameter or
+`ami_id` names is not in this region or was removed. When you write a parameter
+of your own, give it `--data-type aws:ec2:image`: AWS then stores only the id of
+an image that exists in the region.
 
 ### CloudFormation
 

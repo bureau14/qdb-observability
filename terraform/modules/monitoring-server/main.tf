@@ -17,8 +17,9 @@ data "aws_subnet" "server" {
 # gone.
 
 # packer/monitoring-server/build.sh writes this parameter. When the plan fails
-# here with "couldn't find resource", no image was built in this account and
-# region: build one, or set ami_id.
+# here with "couldn't find resource", no image was recorded under this name in
+# this account and region: none was built, or the build could not write the
+# parameter. Build one, or set ami_id.
 data "aws_ssm_parameter" "server_ami_id" {
   count = var.instance_enabled && var.ami_id == "" ? 1 : 0
 
