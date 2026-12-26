@@ -1631,8 +1631,9 @@ A node needs three things of the server's deployment:
 
    In both cases a group of the node itself must also allow the way out to
    Secrets Manager on TCP port 443, which the subnet reaches through a NAT
-   gateway or a VPC endpoint. A node that cannot read the push secret sends
-   nothing at all.
+   gateway or a VPC endpoint. A node that has never been able to read the
+   push secret sends nothing at all, see
+   [The push credential](#the-push-credential).
 
    A node in a peered VPC of the same region uses the second way, once the
    peering is active and both VPCs have routes for it. Between regions a rule
