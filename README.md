@@ -1631,22 +1631,33 @@ command_id="$(aws ssm send-command --document-name AWS-RunShellScript \
   --query Command.CommandId --output text)"
 aws ssm wait command-executed --command-id "$command_id" --instance-id "$node"
 aws ssm get-command-invocation --command-id "$command_id" --instance-id "$node" \
-  --query '[StandardOutputContent, StandardErrorContent]' --output text
+  --query '[Status, ResponseCode, StandardOutputContent, StandardErrorContent]' \
+  --output text
 ```
+
+This needs a node that Systems Manager manages. `install.sh` does not set that
+up. On any other node, copy the file there and run
+`sudo python3 check_ingestion.py`.
 
 It prints one line for each check and has the same exit status as the other
 two: 0, 1 or 2. Run Command calls the last two `Failed`, and `wait` then ends
-with an error; the last command shows why. Each run leaves about twenty
-refused requests in the journal of nginx on the server, some of them with
-`may_push=0`.
+with an error; the last command shows why. It prints the state of the command
+and the exit status first. A run without the line `N of M checks passed`
+checked nothing, also when its state is `Success`.
 
-A node reaches only port 8443, because the security group of the server admits
-it to nothing else. What the server itself would answer on the other ports is
-checked with `--all-ports`: Grafana's port must serve no plain HTTP, and the
-ports of Grafana, Mimir, Loki and Alloy must refuse a connection. For
-the time of that check, both sides must allow these ports. A group of the node
-itself must let it out to them; the group of the test fixture does. And the group
-of the server must admit the node:
+Each run leaves about twenty refused requests in the journal of nginx on the
+server, some of them with `may_push=0`. The server sends these lines to Loki,
+where they count as warnings of the monitoring server.
+
+With the default settings a node reaches only port 8443, because the security
+group of the server admits it to nothing else. When one of the `ui_ingress`
+settings covers the node, it also reaches the sign-in of Grafana on port 443.
+The run above does not look at either. What the server itself would answer on
+the other ports is checked with `--all-ports`: Grafana's port must serve no
+plain HTTP, and the ports of Grafana, Mimir, Loki and Alloy must refuse a
+connection. For the time of that check, both sides must allow these ports. A
+group of the node itself must let it out to them; the group of the test fixture
+does. And the group of the server must admit the node:
 
 ```
 ports=(443 3000 3100 7946 9009 9090 9095 9096 12345)
