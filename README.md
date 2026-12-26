@@ -702,7 +702,7 @@ is also no way to shut out a leaked token: for that, do step 1 twice as above.
 
 2. The nodes refuse the server until they have read the new CA, for up to 20
    minutes. In that time alerts such as "Host not reporting" fire. To make it
-   shorter, have all nodes read the secret now:
+   shorter, have all nodes read the secret now, from your own machine:
 
    ```
    aws ssm send-command --document-name AWS-RunShellScript \
