@@ -303,10 +303,10 @@ Parameters:
     AllowedPattern: "^([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])?$"
     ConstraintDescription: must be empty or the name of an S3 bucket, not its ARN or URL
     Description: >-
-      Name of an existing S3 bucket for metrics and logs, in the region of the
-      server. No other running monitoring server may use it: two would show and
-      delete each other's data. The stack changes no setting of it. Leave empty
-      to have a bucket created. [Type: String] [Example: example-bucket]
+      Name of an existing S3 bucket for metrics and logs, in the account and
+      region of the server. No other running monitoring server may use it: two
+      would show and delete each other's data. The stack changes no setting of
+      it. Leave empty to have a bucket created. [Type: String] [Example: example-bucket]
 
   ServerMetricsRetentionDays:
     Type: String
@@ -786,12 +786,17 @@ Resources:
                         - !Ref ServerTlsSecret
                         - !Ref ServerPushSecret
                 - !Ref AWS::NoValue
+              # A deleted bucket name can be taken by anybody. The condition, here
+              # and below, keeps the metrics and logs in this account.
               - Sid: ListBucket
                 Effect: Allow
                 Action: s3:ListBucket
                 Resource: !Sub
                   - "arn:${AWS::Partition}:s3:::${Bucket}"
                   - Bucket: !If [CreatesBucket, !Ref ServerBucket, !Ref ServerBucketName]
+                Condition:
+                  StringEquals:
+                    aws:ResourceAccount: !Ref AWS::AccountId
               # The metrics are below mimir/ and the logs below loki/. Whatever
               # else is in a bucket that the caller names can be listed by the
               # statement above, but not read. A condition on the prefix there
@@ -810,6 +815,9 @@ Resources:
                   - !Sub
                     - "arn:${AWS::Partition}:s3:::${Bucket}/loki/*"
                     - Bucket: !If [CreatesBucket, !Ref ServerBucket, !Ref ServerBucketName]
+                Condition:
+                  StringEquals:
+                    aws:ResourceAccount: !Ref AWS::AccountId
               # Mimir has no authentication, and one request to it from any
               # process on the server marks all metrics for deletion. It does so
               # by writing this object, which nothing else needs: the retention
