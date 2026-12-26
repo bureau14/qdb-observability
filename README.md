@@ -2094,8 +2094,8 @@ every missing sample and line can be found. The server held 65,778 series.
 | Event                                                | Metrics that are lost | Logs that are lost                                    | Back in service                                                                 |
 | ---------------------------------------------------- | --------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------- |
 | Planned replacement by a new image                   | None                  | None                                                  | Grafana 1 minute 55 seconds after the second update of CloudFormation had ended |
-| The server dies without a shutdown, its volume stays | 30 seconds            | 13 seconds                                            | After 25 seconds                                                                |
-| The data volume is lost too                          | 1 hour 29 minutes     | 15 to 46 minutes, in a second run 30 to 60, by stream | Mimir after 7 seconds, Loki after 5                                             |
+| The server dies without a shutdown, its volume stays | 30 seconds            | 13 seconds                                            | All services about 25 seconds after the reset                                   |
+| The data volume is lost too                          | 1 hour 29 minutes     | 15 to 46 minutes, in a second run 30 to 60, by stream | Not measured for a new volume and server, see below                             |
 
 - **Planned replacement.** There was no server for about 2 minutes and 20
   seconds. The old one uploaded at its stop what only the volume held, and the
@@ -2111,9 +2111,12 @@ every missing sample and line can be found. The server held 65,778 series.
   nothing on their side. What is lost is what the server had taken in and not yet
   written to the disk: for the metrics, the two scrapes before the reset.
 - **With the volume.** Mimir and Loki were killed and their directories deleted,
-  80 seconds before Mimir would have cut a block. The older metrics in the bucket
+  80 seconds before Mimir would have cut a block. On the same server Mimir ran
+  again after 7 seconds and Loki after 5. A volume that is really lost takes
+  longer: it needs a new volume and a new server, see
+  [The data volume](#the-data-volume). The older metrics in the bucket
   could be queried in Grafana after 14 seconds. Nine minutes after the loss, at
-  the first check, all 31 alert rules evaluated and both scripts of
+  the first check, all 31 alert rules of that image evaluated and both scripts of
   [Check a deployment](#check-a-deployment) passed. Loki alone was killed in the
   second run. How much is lost depends on the moment, see
   [Metrics storage](#metrics-storage-mimir-on-s3) and
