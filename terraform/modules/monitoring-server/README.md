@@ -114,8 +114,9 @@ your network module, or set `ami_id`.
 
 People open Grafana on port 443, from the sources that a `ui_ingress` setting
 names. Nodes push on port 8443. A node that pushes needs the group
-`ingest_client_security_group_id`, the policy `push_policy_arn` on its role,
-and `push_secret_arn` in its settings.
+`ingest_client_security_group_id` or
+[two rules for a group of its own](../../../README.md#at-deployment), the policy
+`push_policy_arn` on its role, and `push_secret_arn` in its settings.
 
 The output `ingest` is one object with all of this, to hand to the
 configuration of a cluster: `server_address`, `remote_write_url`,
