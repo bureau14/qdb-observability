@@ -192,7 +192,7 @@ Parameters:
   ServerAmiId:
     Type: String
     Default: ""
-    AllowedPattern: "^(ami-[0-9a-f]+)?$"
+    AllowedPattern: "^(ami-([0-9a-f]{8}|[0-9a-f]{17}))?$"
     ConstraintDescription: must be empty or an AMI ID
     Description: >-
       ID of a monitoring server AMI built from this repository, to use that one

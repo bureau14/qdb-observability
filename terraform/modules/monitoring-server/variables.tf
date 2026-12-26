@@ -57,8 +57,8 @@ variable "ami_id" {
   nullable    = false
 
   validation {
-    condition     = can(regex("^(ami-[0-9a-f]+)?$", var.ami_id))
-    error_message = "The AMI ID must be empty or look like ami- followed by hexadecimal digits."
+    condition     = can(regex("^(ami-([0-9a-f]{8}|[0-9a-f]{17}))?$", var.ami_id))
+    error_message = "The AMI ID must be empty or look like ami- followed by 8 or 17 hexadecimal digits."
   }
 }
 
