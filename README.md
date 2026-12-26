@@ -2007,11 +2007,11 @@ Run only in a lab, with Mimir 3.2.7 and a stand-in for S3: metrics that were
 pushed while the bucket was away survived the end of the process on the local
 disk.
 
-**The fallback.** Before you take a new version of Mimir, lose the volume of a
-test server and replace the server, as that section describes. The version fails
+**The fallback.** Before you take a new version of Mimir,
+[repeat the test](#repeat-the-test) on a test server. The version fails
 when a lost volume costs more than two hours, or when a
-planned replacement loses anything. If only the first is wrong, for example
-because `block_ranges_period` is gone, a timer that calls Mimir's documented
+planned replacement loses anything that a node sent. If only the first is wrong,
+for example because `block_ranges_period` is gone, a timer that calls Mimir's documented
 `/ingester/flush` once an hour can take the place of the setting. It has to pass
 `wait=true`, or the call returns before the flush is done. The status of the
 answer does not say whether the flush worked, so the timer must check that the
