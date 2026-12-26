@@ -537,11 +537,20 @@ enables its services and starts nothing: without the settings file below the
 component stays idle.
 
 Running the installer again updates the installation. When that upgrades
-Alloy, the Alloy package restarts a running Alloy. The installer refuses a
-host that already has an Alloy configuration or service override of its own,
-or an account `qdbobs` that is not a system account without a login shell.
-It adds the Grafana package repository to the host, as
-`/etc/apt/sources.list.d/grafana.list`.
+Alloy, the Alloy package restarts a running Alloy. The installer itself
+restarts nothing. On a host that is already up, reboot afterwards or run:
+
+```sh
+sudo systemctl restart qdb-observability-node alloy qdb-stats-collector
+```
+
+Until then the old version goes on running. Do it while the server can be
+reached, because a restarted Alloy loses what it still holds back.
+
+The installer refuses a host that already has an Alloy configuration or
+service override of its own, or an account `qdbobs` that is not a system
+account without a login shell. It adds the Grafana package repository to the
+host, as `/etc/apt/sources.list.d/grafana.list`.
 
 ### At deployment
 
