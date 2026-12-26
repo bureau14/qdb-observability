@@ -1357,7 +1357,10 @@ the CA reach it by themselves. In this order all of them go on pushing:
    `GrafanaUrl`, `RemoteWriteUrl` or `LokiPushUrl`, put the present value in
    place of the import, and update the stack. No node changes by that. While a
    stack imports one of the four, the next step fails and is rolled back.
-3. Set `dns_name` and apply.
+3. Set `dns_name` and apply. The server stops and starts. Wait until
+   [it is ready](#check-that-the-server-is-ready) and Grafana shows the newest
+   metrics and logs of every node. A node that is restarted or replaced before
+   that loses data that it still holds back.
 4. Give every node the new name, as `QDB_OBS_SERVER` or in its two URLs, see
    [At deployment](#at-deployment). The stacks of step 2 can import the values
    again.
