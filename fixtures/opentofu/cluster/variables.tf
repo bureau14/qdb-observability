@@ -86,11 +86,13 @@ variable "ingest" {
   })
   description = "Where and how to push: the ingest output of the monitoring server."
 
+  # The nodes send the token to both URLs, so both must be of one server.
   validation {
-    condition = alltrue([
-      for u in [var.ingest.remote_write_url, var.ingest.loki_push_url] : can(regex("^https://[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9/_.-]+$", u))
-    ])
-    error_message = "The remote_write_url and the loki_push_url in ingest must be https:// URLs with a path."
+    condition = (
+      can(regex("^https://[a-zA-Z0-9.-]+:8443/api/v1/push$", var.ingest.remote_write_url)) &&
+      try(var.ingest.loki_push_url == replace(var.ingest.remote_write_url, ":8443/", ":8443/loki/"), false)
+    )
+    error_message = "The remote_write_url and the loki_push_url in ingest must be https://<host>:8443/api/v1/push and https://<host>:8443/loki/api/v1/push, with the same host."
   }
 
   validation {
