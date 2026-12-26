@@ -673,6 +673,9 @@ read the secret. The server names the address of such a node:
 sudo journalctl -u nginx --since '20 minutes ago' | grep may_push=0
 ```
 
+Every request on port 8443 without a valid token has such a line. That of a node
+has a `uri` that ends in `/push`.
+
 Leave 20 minutes between a new token and a new CA, or a certificate of another
 CA. The CA goes to the nodes through the same secret. The old token is then
 accepted only until the server reads its secrets again, at the next boot or within
