@@ -257,7 +257,8 @@ have the type `String` and hold one image id, or the plan fails too.
 `Your query returned no results` means that the image that the parameter or
 `ami_id` names is not in this region or was removed. When you write a parameter
 of your own, give it `--data-type aws:ec2:image`: AWS then stores only the id of
-an image that exists in the region.
+an image that exists in the region. It checks this after the command has
+returned and drops a wrong id without an error, so read the parameter back.
 
 ### CloudFormation
 
