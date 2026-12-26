@@ -184,7 +184,9 @@ Parameters:
       parameter must exist even when ServerAmiId is set or the instance is
       disabled. Without a build in this account and region, name any AMI
       parameter then, such as a public one below
-      /aws/service/ami-amazon-linux-latest/.
+      /aws/service/ami-amazon-linux-latest/. Set the name back before the stack
+      runs an instance without ServerAmiId, or that instance is not a monitoring
+      server.
       [Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>]
       [Example: /qdb/observability/server/ami-id]
 

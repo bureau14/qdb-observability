@@ -1062,7 +1062,9 @@ To decide yourself when a server gets a new image, set `ami_id` or
 for the last build: one `apply`, or the second of the two updates. Set it to
 the id of an earlier image to go back to that one. Also set it when you build
 for two architectures, because the parameter holds only the last build of
-either.
+either. Before you empty `ServerAmiId`, make sure that `ServerAmiParameterName`
+names the parameter that `build.sh` writes, see
+[CloudFormation](#cloudformation).
 
 **From a version without TLS**, where Grafana answered on port 3000 and nodes
 pushed to ports 9090 and 3100, the server, its deployment and the nodes only
