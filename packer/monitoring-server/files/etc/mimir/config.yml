@@ -86,8 +86,11 @@ blocks_storage:
     # and a half, and three hours with the default of 2h. Mimir calls the
     # setting experimental, so look at it at every upgrade.
     block_ranges_period: [1h]
-    # How long a block stays on the volume after its upload.
-    retention_period: 4h
+    # How long a block stays on the volume after its upload. Longer than
+    # max_stale_period below: a query finds a block in the bucket only through
+    # the index, so the volume has to answer for what an old index lacks.
+    # Otherwise the metrics are missing from the answer without an error.
+    retention_period: 25h
     # A planned stop leaves nothing behind that only the volume holds.
     flush_blocks_on_shutdown: true
   bucket_store:
@@ -97,7 +100,7 @@ blocks_storage:
     ignore_blocks_within: 0s
     # Every query first looks at the index of the bucket. With the default of
     # 1h all of them fail, also those for recent data, once S3 or the server
-    # was away for longer than that.
+    # was away for longer than that. Keep it below retention_period.
     bucket_index:
       max_stale_period: 24h
     # Both caches default to 1 GiB, half the memory of the default server.
@@ -109,6 +112,9 @@ blocks_storage:
 limits:
   # Mimir deletes what is older. No lifecycle rule of the bucket does.
   compactor_blocks_retention_period: ${QDB_OBS_METRICS_RETENTION}
+  # Every query also asks the blocks on the volume. The default asks them only
+  # for the last 13 hours, less than retention_period keeps there.
+  query_ingesters_within: 0s
   # A node that was cut off sends what it buffered once it is back, while the
   # other nodes are already ahead. Alloy buffers for about two hours. A sample
   # older than this window is refused and lost.
