@@ -372,6 +372,10 @@ Parameters:
   ServerImage:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /qdb/observability/server/ami-id
+  ServerInstanceEnabled:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
 
 Resources:
   Monitoring:
@@ -385,6 +389,7 @@ Resources:
         ServerAvailabilityZone: us-east-1a
         ServerUiIngressCidr: 10.0.0.10/32
         ServerAmiId: !Ref ServerImage
+        ServerInstanceEnabled: !Ref ServerInstanceEnabled
 ```
 
 With this in `parent.yaml`, the first command uploads the nested template to a
@@ -407,15 +412,17 @@ Five things differ:
 
 - Your template reads the SSM parameter and hands the id down, as above. AWS
   does not say whether an update of the outer stack reads a parameter of the
-  nested one again.
+  nested one again. The SSM parameter that `ServerAmiParameterName` of the nested
+  stack names must exist all the same. So when `ServerImage` names another one
+  than the default, give that name as `ServerAmiParameterName` too.
 - Give a cluster in the same template its values with
   `!GetAtt Monitoring.Outputs.PushSecretArn` and the like, and not with the
   exports. CloudFormation makes up the name of the nested stack, and the names
-  of the exports start with it. A stack elsewhere that has to import a value
-  needs an export of your own template.
+  of the exports start with it. For a stack elsewhere that has to import a value,
+  an export of your own template has a name that you choose.
 - What this README says about changes holds for the outer stack: a build also
-  affects its next update, and a new image takes two updates. For those, and for
-  a removal, make `ServerInstanceEnabled` a parameter of your template.
+  affects its next update, and a new image takes two updates. Those, and a
+  removal, are what the parameter `ServerInstanceEnabled` above is for.
 - So does the order of [Remove](#remove). The deletion of the outer stack fails
   while the bucket of the nested one holds objects, so disable the instance and
   empty the bucket first. To keep the metrics and logs after a removal, give the
