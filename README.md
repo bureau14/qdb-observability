@@ -333,7 +333,8 @@ not the right to read the secret.
 For the browser there are three ways:
 
 - **Go on past the warning.** The connection is encrypted, but the browser
-  cannot tell this server from one that pretends to be it.
+  cannot tell this server from one that pretends to be it. A password that you
+  then type can go to the wrong server.
 - **Import `ca.crt`** as a trusted authority. Know what that means: whoever
   gets the key of this CA can pretend to be any site to that browser. The key
   is in the TLS secret. The instance role can read it, and whoever else in the
