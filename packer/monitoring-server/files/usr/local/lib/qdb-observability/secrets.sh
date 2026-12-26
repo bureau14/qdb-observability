@@ -120,11 +120,17 @@ fill_secret() (
   rc=0
   value=$(read_secret "$1") || rc=$?
   if [ "$rc" -eq 1 ]; then
+    # Without its id the write would succeed also when another server was first.
+    id=$(first_version_id "$1")
+    if [ "${#id}" -ne 64 ]; then
+      warn "cannot compute the version id of the first value"
+      exit 1
+    fi
     f=$(temporary_file) || exit 1
     trap 'rm -f "$f"' EXIT
     trap 'exit 1' HUP INT TERM
     "$2" >"$f" || exit 1
-    write_secret "$1" "$f" "$(first_version_id "$1")" || true
+    write_secret "$1" "$f" "$id" || true
     rc=0
     value=$(read_secret "$1") || rc=$?
   fi
