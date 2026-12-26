@@ -310,9 +310,9 @@ empty, and the server fills them at its first boot.
 The order matters:
 
 1. Remove the clusters. A node that still carries the ingest clients group, a
-   role that still has the push policy, or a rule of another group that names the
-   server's group makes `tofu destroy` fail, and only after it has deleted a part
-   of the server. In one root with the clusters, leave this step out: the
+   role that still has the push policy, or a rule of another group in the same
+   VPC that names the server's group makes `tofu destroy` fail, and only after it
+   has deleted a part of the server. In one root with the clusters, leave this step out: the
    `tofu destroy` of step 4 removes them before the server.
 2. Set `instance_enabled = false` in the module call and run `tofu apply`. A
    server that runs goes on writing into its bucket, once more when it stops.
