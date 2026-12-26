@@ -16,6 +16,8 @@
 # - Terraform looks up the subnet, the image and the instance type and refuses
 #   a combination that cannot work. The Rules below can check only the VPC and
 #   the zone of the subnet. The README has the other checks as commands.
+# - Terraform refuses IOPS or throughput that the data volume cannot have. A
+#   template cannot calculate, so EC2 refuses them here.
 # - A change that replaces the instance (a new AMI, private IP or root volume
 #   size) takes two updates, see ServerInstanceEnabled. Terraform needs one
 #   apply, and enlarges the root volume in place.

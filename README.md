@@ -192,6 +192,12 @@ architecture must be one that the instance type supports, and its volume
 size must not be larger than `ServerRootVolumeSizeGb`. Note the previous
 image and parameters, so that you can go back to them.
 
+A template cannot calculate, so check the data volume by hand too, before the
+first deployment and before a change of its settings. `ServerDataVolumeIops` must
+be at most 500 for each GiB of `ServerDataVolumeSizeGb`, where 3000 always works.
+`ServerDataVolumeThroughputMibps` must be at most a quarter of
+`ServerDataVolumeIops`.
+
 ```
 cd cloudformation
 cp params.example.yaml params.local.yaml                    # then edit
