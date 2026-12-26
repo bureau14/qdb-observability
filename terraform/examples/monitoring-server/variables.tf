@@ -88,7 +88,7 @@ variable "data_volume_throughput_mibps" {
 }
 
 variable "bucket_name" {
-  description = "Name of an existing S3 bucket for metrics and logs, in the region of the server. No other running monitoring server may use it: two would show and delete each other's data. The deployment changes no setting of it. Leave empty to have a bucket created."
+  description = "Name of an existing S3 bucket for metrics and logs, in the account and region of the server. No other running monitoring server may use it: two would show and delete each other's data. The deployment changes no setting of it. Leave empty to have a bucket created."
   type        = string
   default     = ""
 }

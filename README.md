@@ -322,7 +322,8 @@ after seven days.
 With `bucket_name` the server uses a bucket that you have, and the deployment
 changes nothing on it. What it needs:
 
-- It is in the region of the server.
+- It is in the account and the region of the server. The role of the server has
+  no right to a bucket of another account.
 - **No other running monitoring server uses it.** Two would show each other's
   data, and the one with the shorter retention would delete the other's. A new
   server can take over the bucket of an earlier one that no longer runs.
