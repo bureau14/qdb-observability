@@ -2102,18 +2102,20 @@ deny the role to write the secrets once they are filled. And a bucket of your ow
 can have versioning, so that what is deleted can be brought back for as long as
 your rule for old versions keeps it.
 
-What arrives late or is too much is lost in these cases, also when the
-node still has it:
+What arrives late, is too much or breaks a limit is lost in these cases, also when
+the node still has it:
 
 | Limit                                                              | Set in                  |
 | ------------------------------------------------------------------ | ----------------------- |
 | A sample more than three hours older than the newest one           | `/etc/mimir/config.yml` |
 | A sample of a new series while the server holds 300,000 series     | `/etc/mimir/config.yml` |
+| A sample more than ten minutes ahead of the clock of the server    | Default of Mimir        |
+| A series with over 30 labels, or a label value over 2,048 bytes    | Default of Mimir        |
 | A log line older than seven days                                   | `/etc/loki/config.yml`  |
 | A log line over 30 minutes older than the newest one of its stream | `/etc/loki/config.yml`  |
 | The part of a log line above 256 KB, which is cut off and marked   | `/etc/loki/config.yml`  |
 
-The alert "Metrics are lost on the way to the server" fires for the first two,
+The alert "Metrics are lost on the way to the server" fires for the first four,
 also when it happens only once. "Metrics series nearly exhausted" fires at 80% of
 the limit on series.
 The limit on series protects the memory of the server, which Mimir shares with
