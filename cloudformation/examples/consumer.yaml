@@ -90,7 +90,11 @@ Resources:
               Service: ec2.amazonaws.com
       ManagedPolicyArns:
         - Fn::ImportValue: !Sub "${MonitoringStackName}-PushPolicyArn"
-        # For a shell with Session Manager. The node component does not need it.
+        # For a shell with Session Manager, which also needs the SSM agent in the
+        # image. node/install.sh does not install it. The policy allows more than
+        # a session needs, such as reads of every Systems Manager document in
+        # the account. The node component does not need it, so you can leave the
+        # line out.
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedEC2InstanceDefaultPolicy"
 
   NodeInstanceProfile:
