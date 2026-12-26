@@ -193,19 +193,23 @@ sys.stdout.write(certificates)
 ' "$1"
 }
 
-# prepare_certificate TLS_SECRET
-# Leaves server.crt, server.key and ca.crt in $WORK. The last one is empty
-# for a certificate of a public CA. It goes into the push secret, which every
-# node can read, so a key that was pasted into it must not get that far.
+# Leaves server.crt, server.key and ca.crt in $WORK, from the TLS secret. The
+# last one is empty for a certificate of a public CA. It goes into the push
+# secret, which every node can read, so a key that was pasted into it must not
+# get that far.
 prepare_certificate() {
-  printf '%s' "$1" | field ca_certificate >"$WORK/ca-field" || die "cannot use the secret $tls_secret_id"
+  address=$(hostname -I | cut -d' ' -f1)
+  dns_name=$(setting QDB_OBS_DNS_NAME '')
+  tls_secret=$(fill_secret "$tls_secret_id" new_ca) || die "cannot read or fill the secret $tls_secret_id"
+
+  printf '%s' "$tls_secret" | field ca_certificate >"$WORK/ca-field" || die "cannot use the secret $tls_secret_id"
   certificates_in "$WORK/ca-field" >"$WORK/ca.crt" ||
     die "ca_certificate in the TLS secret must hold certificates in PEM form and no other PEM block, because every node can read it"
-  printf '%s' "$1" | field certificate >"$WORK/server.crt"
+  printf '%s' "$tls_secret" | field certificate >"$WORK/server.crt"
   if [ -s "$WORK/server.crt" ]; then
-    take_operator_certificate "$1"
+    take_operator_certificate "$tls_secret"
   else
-    sign_server_certificate "$1"
+    sign_server_certificate "$tls_secret"
   fi
 }
 
@@ -316,11 +320,7 @@ place() {
 # last: after it no call can fail and leave the nodes with a CA that nginx does
 # not use. The accepted tokens are then those from before a new CA.
 apply() {
-  address=$(hostname -I | cut -d' ' -f1)
-  dns_name=$(setting QDB_OBS_DNS_NAME '')
-
-  tls_secret=$(fill_secret "$tls_secret_id" new_ca) || die "cannot read or fill the secret $tls_secret_id"
-  prepare_certificate "$tls_secret"
+  prepare_certificate
 
   lock_push_secret
   push_secret=$(fill_secret "$push_secret_id" new_push_secret) ||
@@ -364,7 +364,12 @@ nginx_has_token() {
   grep -qiFf "$1" "$TLS/push-tokens.conf"
 }
 
+# The unit takes no new token while it refuses what is in the TLS secret, but
+# the nodes would read the token and be shut out. So the same check comes
+# first, and ends the rotation before it writes anything. Its files are not used.
 rotate_push() {
+  prepare_certificate
+
   lock_push_secret
   push_secret=$(read_secret "$push_secret_id") || die "cannot read the secret $push_secret_id, or it has no value yet"
   new_token >"$WORK/token"
