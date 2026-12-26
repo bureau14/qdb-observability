@@ -1496,7 +1496,7 @@ all builds, the second removes one of them, and the third removes the
 parameter. Keep an image that a server runs, and the one that the parameter
 names while it exists. Remove the parameter last, and only when no server in
 the account and region is left: other deployments read it, and so does
-`tofu destroy`.
+`tofu destroy` while the instance is enabled and `ami_id` is not set.
 
 ```
 aws ec2 describe-images --owners self \
