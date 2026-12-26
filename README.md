@@ -1652,7 +1652,7 @@ where they count as warnings of the monitoring server.
 With the default settings a node reaches only port 8443, because the security
 group of the server admits it to nothing else. When one of the `ui_ingress`
 settings covers the node, it also reaches the sign-in of Grafana on port 443.
-The run above does not look at either. What the server itself would answer on
+The run above looks at port 8443 only. What the server itself would answer on
 the other ports is checked with `--all-ports`: Grafana's port must serve no
 plain HTTP, and the ports of Grafana, Mimir, Loki and Alloy must refuse a
 connection. For the time of that check, both sides must allow these ports. A
