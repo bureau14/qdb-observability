@@ -324,10 +324,12 @@ The metrics and the logs are in one S3 bucket: Mimir keeps the metrics below
 `mimir/`, Loki the logs below `loki/`.
 
 The newest metrics and logs, up to about an hour and a half of them, are on the
-data volume only. Mimir uploads the metrics in blocks of one hour, about half an
-hour after each block is complete. Loki uploads logs when they are an hour old,
-or earlier when a source is quiet for 15 minutes, and up to about a quarter of an
-hour later the index without which nobody finds them. Both upload the rest when
+data volume only. It is more
+[when the bucket is out of reach](#when-the-bucket-is-out-of-reach). Mimir
+uploads the metrics in blocks of one hour, as a rule about half an hour after
+each block is complete. Loki uploads logs when they span an hour, or earlier when
+they are many or a source is quiet for 15 minutes, and up to a quarter of an hour
+and a few minutes later the index without which nobody finds them. Both upload the rest when
 the server stops as planned. So the bucket alone is enough for a new server to
 show the metrics and logs again. On an empty data volume the newest metrics can
 take a minute or two to appear: 14 seconds in the test on AWS, but in a lab up to
@@ -1981,10 +1983,19 @@ log, the blocks of the last day and the working files of Mimir are, in
 
 Measured on AWS, a data volume that was lost 80 seconds before a block was due
 cost 1 hour and 29 minutes of metrics. That is close to the worst moment. Mimir
-cuts a block when the metrics that it holds in memory span one and a half hours.
-The block ends at the full hour, so the last half hour stays in memory. A lost
-volume therefore costs at least half an hour and at most about an hour and a
-half.
+cuts a block when the metrics that it holds in memory span one and a half hours,
+and uploads it a minute or two later. The block ends at a full hour, and what is
+newer stays in memory: half an hour on a server that has run for some hours, and
+up to an hour and a half after the first block of a server that started empty. A
+lost volume therefore costs at most about an hour and a half, under two
+conditions:
+
+- The uploads work. While the bucket is out of reach, everything new is on the
+  volume only. A volume that is lost then costs all metrics since the outage
+  began, and those that were not uploaded before it.
+- The nodes send on time. The hour and a half counts from when the server took a
+  sample. One that a node sent late can be up to about three hours older.
+
 [What a lost or a replaced server costs](#what-a-lost-or-a-replaced-server-costs)
 has the other cases.
 
@@ -2023,19 +2034,27 @@ Loki are in `/var/lib/observability/stores/loki` on the data volume.
 
 Measured on AWS, a lost data volume cost 15 to 46 minutes of logs in one run and
 30 to 60 minutes in another, depending on the stream. A stream is the lines of
-one source on one host with one level. Two things make the difference:
+one source on one host with one level and, in the server's own journal, of one
+unit. Two things make the difference:
 
-- Every stream closes its chunk once an hour, at a moment of its own, and only
-  then uploads it.
+- Every stream closes its chunk at a moment of its own, and only then uploads it:
+  at the latest when its lines span an hour, and earlier when the chunk is full or
+  the stream was quiet for 15 minutes.
 - A chunk in the bucket counts only when the index that names it is there too.
-  The index follows up to about a quarter of an hour later. In the test, chunks
-  from a span of 18 minutes were in the bucket and lost all the same.
+  The index follows up to a quarter of an hour and a few minutes later: Loki
+  starts a new index file every 15 minutes, and the check for that and the upload
+  take the few minutes. In the test, chunks from a span of 18 minutes were in the
+  bucket and lost all the same.
 
 So a stream that logs all the time can lose about an hour and a quarter. By the
 source code of Loki, one that goes quiet just before its chunk is an hour old
 waits 15 minutes more, which makes about an hour and a half. That case was not
 run. The defaults of Loki would make it almost three hours. The price is more
 and smaller objects in the bucket.
+
+These figures hold while the bucket can be reached and the lines arrive as they
+are written, because Loki measures the hour by the times of the lines. While the
+bucket is out of reach, all new logs are on the volume only, as with the metrics.
 [What a lost or a replaced server costs](#what-a-lost-or-a-replaced-server-costs)
 has the other cases.
 
@@ -2087,6 +2106,9 @@ every missing sample and line can be found. The server held 65,778 series.
   [Metrics storage](#metrics-storage-mimir-on-s3) and
   [Log storage](#log-storage-loki-on-s3). Grafana's database was not part of this
   test: it is on the volume too, and the bucket has no copy of it.
+- **With the volume, while the bucket is out of reach.** Not measured. Everything
+  since the outage began is lost too, so it can be more than two hours, see
+  [When the bucket is out of reach](#when-the-bucket-is-out-of-reach).
 
 Not run on AWS:
 
