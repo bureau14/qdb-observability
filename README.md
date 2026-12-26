@@ -224,6 +224,11 @@ or has a larger root snapshot than `root_volume_size_gb`. The image must
 therefore stay registered while the server exists. Without it, set
 `instance_enabled` to `false` to change or remove the rest.
 
+The plan also fails when the data volume cannot have what you ask for:
+`data_volume_iops` is more than 500 for each GiB of `data_volume_size_gb`, where
+3000 always works, or `data_volume_throughput_mibps` is more than a quarter of
+`data_volume_iops`.
+
 The plan also fails with `couldn't find resource` when the SSM parameter does
 not exist, because no image was built in this account and region. It is not
 read while `ami_id` is set or `instance_enabled` is `false`.
