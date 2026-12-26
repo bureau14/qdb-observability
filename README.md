@@ -623,9 +623,11 @@ permissions that it does not have.
 | The Grafana admin password                                                 | As your rules ask                         | A new value in its secret, see [Sign in](#sign-in-to-grafana) |
 | The QuasarDB monitoring user's key                                         | As your rules ask                         | On the nodes, see [The key on the node](#the-key-on-the-node) |
 
-None of these needs a restart of a node or loses data. Where a node has to
-wait for a new token or CA, it holds its metrics and logs back and sends them
-afterwards.
+None of these needs a restart of a node. Where a node has to wait for a new
+token or CA, it holds its metrics and logs back and sends them afterwards. No
+data is lost as long as every node can read the push secret again within about
+two hours and Alloy is not restarted while it waits, see
+[what is lost when something stops](#transport-nodes-push).
 
 The commands for the server run in a [shell](#get-a-shell) on it. The two
 `rotate` commands write secrets: `rotate-push` the push secret, `rotate-ca` the
@@ -663,7 +665,7 @@ they wait for up to 20 minutes, as after a rotation of the CA.
    could not read the secret goes on with the old one, and says so in its
    journal: `sudo journalctl -u qdb-observability-push-credential`.
 3. After a leak, do step 1 a second time. The server accepts no more than two
-   tokens, so the leaked one is out now.
+   tokens, so the leaked one is out within a minute.
 
 A node that still has a token from before is refused after the second time. It
 loses nothing until its buffers are full, but its data is missing until it can
