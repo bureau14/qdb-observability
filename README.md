@@ -336,8 +336,8 @@ For the browser there are three ways:
   cannot tell this server from one that pretends to be it.
 - **Import `ca.crt`** as a trusted authority. Know what that means: whoever
   gets the key of this CA can pretend to be any site to that browser. The key
-  is in the TLS secret, which only the instance role and the administrators of
-  the account can read.
+  is in the TLS secret. The instance role can read it, and whoever else in the
+  account may read its secrets.
 - **Give the server a certificate** that the browsers trust already.
 
 For the last one, set `dns_name` to the name in the certificate and apply. The
@@ -1475,7 +1475,9 @@ to Grafana" shows how to take it away.
 
 The CA and the token have secrets of their own because their readers differ:
 a node reads the push secret, with the token and the certificate of the CA,
-and cannot read the TLS secret, with the key of the CA.
+and cannot read the TLS secret, with the key of the CA. The policy for nodes
+denies them the TLS secret and the admin secret, so a role that may read all
+secrets of the account cannot read these two either once it has the policy.
 
 The CA is valid for ten years and stays the same when the instance is
 replaced. The certificate that it signs is made anew at every boot and every

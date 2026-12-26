@@ -433,6 +433,17 @@ data "aws_iam_policy_document" "push" {
     }
   }
 
+  # Another policy of the role may allow all secrets.
+  statement {
+    sid     = "DenyServerSecrets"
+    effect  = "Deny"
+    actions = ["secretsmanager:GetSecretValue"]
+    resources = [
+      aws_secretsmanager_secret.grafana_admin.arn,
+      aws_secretsmanager_secret.tls.arn,
+    ]
+  }
+
   dynamic "statement" {
     for_each = var.kms_key_arn == "" ? [] : [var.kms_key_arn]
 
