@@ -100,8 +100,12 @@ PUSHES = [METRICS_PUSH, LOGS_PUSH]
 FRAGMENT = "#/../../../../metrics"
 
 # What the stores serve besides the pushes: queries, a remote read, another
-# way to push, operations and their own metrics. Two are paths of Prometheus,
-# which nothing here serves any more.
+# way to push, their settings and state, and their own metrics. Two are paths of
+# Prometheus, which nothing here serves any more.
+#
+# A GET of each of these must only read. The stores also take a GET as the
+# order to flush or to shut down, and a proxy that lets it through is what this
+# script looks for.
 CLOSED_PATHS = [
     "/prometheus/api/v1/query?query=up",
     "/prometheus/api/v1/read",
@@ -109,9 +113,9 @@ CLOSED_PATHS = [
     "/api/v1/write",
     "/otlp/v1/metrics",
     "/loki/api/v1/query_range?query=%7Bsource%3D%22qdbd%22%7D",
-    "/flush",
-    "/ingester/flush",
-    "/ingester/shutdown",
+    "/config",
+    "/services",
+    "/ingester/ring",
     "/metrics",
 ]
 
