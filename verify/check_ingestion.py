@@ -26,6 +26,7 @@ checks could not run.
 import argparse
 import http.client
 import pathlib
+import re
 import secrets
 import socket
 import ssl
@@ -119,6 +120,8 @@ def read_text(path):
         return pathlib.Path(path).read_text(encoding="utf-8")
     except OSError as e:
         raise CannotRun(f"cannot read {path}: {e.strerror}. Run this as root on a node that pushes to the server")
+    except ValueError:
+        raise CannotRun(f"{path} is not text")
 
 
 def alloy_settings():
@@ -126,11 +129,20 @@ def alloy_settings():
     return dict(line.split("=", 1) for line in lines if "=" in line)
 
 
-def push_address(url, push):
-    """(host, port) of a push URL that leads to the proxy of the monitoring server."""
-    u = urllib.parse.urlsplit(url)
-    if u.scheme != "https" or not u.hostname or u.path != push.path:
-        raise CannotRun(f"this node pushes to {url}, and not to https://ADDRESS:PORT{push.path}")
+def push_address(settings, name, push):
+    """(host, port) of a push URL that leads to the proxy of the monitoring server.
+
+    A refused URL can hold a password and is not repeated.
+    """
+    url = settings.get(name, "")
+    try:
+        u = urllib.parse.urlsplit(url)
+        # Reading the port and encoding the host is what validates them.
+        valid = u.scheme == "https" and u.hostname and u.hostname.encode("idna") and u.port != 0 and u.path == push.path
+    except ValueError:
+        valid = False
+    if not valid or re.search(r"[@?#\x00-\x20\x7f]", url):
+        raise CannotRun(f"{name} of this node is not of the form https://ADDRESS:PORT{push.path}")
     return u.hostname, u.port or 443
 
 
@@ -150,16 +162,24 @@ def trust(ca_file):
     return context
 
 
+def push_token(token_file):
+    """The token, in the only form that node-configure writes. A refused one is not repeated."""
+    token = read_text(token_file).strip()
+    if not re.fullmatch("[0-9a-fA-F]{64}", token):
+        raise CannotRun(f"{token_file} does not hold a token of 64 hexadecimal digits")
+    return token
+
+
 def server_of_alloy():
     settings = alloy_settings()
     token_file, ca_file = settings.get("QDB_OBS_PUSH_TOKEN_FILE"), settings.get("QDB_OBS_PUSH_CA_FILE")
     if not token_file or not ca_file:
         raise CannotRun("this node has no push credential: QDB_OBS_PUSH_SECRET_ID is not set")
-    metrics = push_address(settings.get("QDB_OBS_REMOTE_WRITE_URL", ""), METRICS_PUSH)
-    logs = push_address(settings.get("QDB_OBS_LOKI_URL", ""), LOGS_PUSH)
+    metrics = push_address(settings, "QDB_OBS_REMOTE_WRITE_URL", METRICS_PUSH)
+    logs = push_address(settings, "QDB_OBS_LOKI_URL", LOGS_PUSH)
     if metrics != logs:
         raise CannotRun("this node pushes metrics and logs to two different servers")
-    return Server(*metrics, trust(ca_file), read_text(token_file).strip())
+    return Server(*metrics, trust(ca_file), push_token(token_file))
 
 
 # --- requests --------------------------------------------------------------------
@@ -310,7 +330,10 @@ def checks(server, all_ports):
 def run(name, check, server):
     try:
         passed, detail = check(server)
-    except (OSError, http.client.HTTPException) as e:
+    except http.client.HTTPException as e:
+        # Its text can repeat what the server sent, and so the token.
+        passed, detail = False, type(e).__name__
+    except OSError as e:
         passed, detail = False, f"{type(e).__name__}: {e}"
     print(f"{'PASS' if passed else 'FAIL'}  {name}: {detail}")
     return passed
