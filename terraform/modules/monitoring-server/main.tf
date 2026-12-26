@@ -12,8 +12,39 @@ data "aws_subnet" "server" {
   id = var.subnet_id
 }
 
-# Both describe what a new instance needs, so they are not read while there is
-# to be none. That also keeps the rest manageable after the image is gone.
+# The next three describe what a new instance needs, so they are not read while
+# there is to be none. That also keeps the rest manageable after the image is
+# gone.
+
+# packer/monitoring-server/build.sh writes this parameter. When the plan fails
+# here with "couldn't find resource", no image was recorded under this name in
+# this account and region: none was built, or the build could not write the
+# parameter. Build one, or set ami_id.
+data "aws_ssm_parameter" "server_ami_id" {
+  count = var.instance_enabled && var.ami_id == "" ? 1 : 0
+
+  name = var.ami_ssm_parameter_name
+
+  # A name that points at a secret by mistake must not bring its text into the
+  # state.
+  with_decryption = false
+
+  # The filter of the lookup below takes * and ? as wildcards. A value with one
+  # would find an image there, and fail only when the old instance is gone.
+  lifecycle {
+    postcondition {
+      condition     = self.type == "String" && can(regex("^ami-([0-9a-f]{8}|[0-9a-f]{17})$", self.insecure_value))
+      error_message = "The SSM parameter ${var.ami_ssm_parameter_name} must have the type String and hold the ID of one AMI, ami- followed by 8 or 17 hexadecimal digits."
+    }
+  }
+}
+
+# An image ID is no secret. The attribute "value" counts as one, and would hide
+# the messages of the checks below.
+locals {
+  ami_id = var.ami_id != "" ? var.ami_id : one(data.aws_ssm_parameter.server_ami_id[*].insecure_value)
+}
+
 data "aws_ami" "server" {
   count = var.instance_enabled ? 1 : 0
 
@@ -21,7 +52,7 @@ data "aws_ami" "server" {
 
   filter {
     name   = "image-id"
-    values = [var.ami_id]
+    values = [local.ami_id]
   }
 }
 
@@ -750,7 +781,7 @@ resource "aws_network_interface" "server" {
 resource "aws_instance" "server" {
   count = var.instance_enabled ? 1 : 0
 
-  ami                  = var.ami_id
+  ami                  = local.ami_id
   instance_type        = var.instance_type
   iam_instance_profile = aws_iam_instance_profile.server.name
   monitoring           = false
@@ -806,17 +837,17 @@ resource "aws_instance" "server" {
   lifecycle {
     precondition {
       condition     = one(data.aws_ami.server[*].state) == "available"
-      error_message = "The image ${var.ami_id} is not available."
+      error_message = "The image ${local.ami_id} is not available."
     }
 
     precondition {
       condition     = contains(flatten(data.aws_ec2_instance_type.server[*].supported_architectures), one(data.aws_ami.server[*].architecture))
-      error_message = "The instance type ${var.instance_type} cannot run the image ${var.ami_id}, which is built for another architecture."
+      error_message = "The instance type ${var.instance_type} cannot run the image ${local.ami_id}, which is built for another architecture."
     }
 
     precondition {
       condition     = var.root_volume_size_gb >= local.image_root_volume_size_gb
-      error_message = "The root volume is smaller than the root snapshot of the image ${var.ami_id}."
+      error_message = "The root volume is smaller than the root snapshot of the image ${local.ami_id}."
     }
   }
 }

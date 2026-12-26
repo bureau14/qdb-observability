@@ -4,9 +4,10 @@ module "monitoring_server" {
   name = var.name
   tags = var.tags
 
-  ami_id           = var.ami_id
-  instance_type    = var.instance_type
-  instance_enabled = var.instance_enabled
+  ami_ssm_parameter_name = var.ami_ssm_parameter_name
+  ami_id                 = var.ami_id
+  instance_type          = var.instance_type
+  instance_enabled       = var.instance_enabled
 
   vpc_id     = var.vpc_id
   subnet_id  = var.subnet_id
