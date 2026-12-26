@@ -32,6 +32,8 @@ CA_DAYS=3650
 # Browsers refuse a server certificate that is valid for more than 825 days,
 # also one of a private CA. A new one is made every day.
 SERVER_DAYS=397
+# A certificate of the operator that ends sooner is reported.
+WARN_DAYS=21
 
 # --- JSON values -----------------------------------------------------------------
 
@@ -161,6 +163,9 @@ take_operator_certificate() {
     refuse_or_warn "the certificate in the TLS secret has no subject alternative name for ${dns_name:-$address}"
   certificate_is_trusted "$WORK" ||
     refuse_or_warn "nodes will not trust the certificate in the TLS secret: it has expired, or ca_certificate there is not its CA"
+  # An alert rule looks for "the certificate in the TLS secret" in the journal.
+  openssl x509 -in "$WORK/server.crt" -noout -checkend $((WARN_DAYS * 86400)) >/dev/null ||
+    warn "the certificate in the TLS secret ends within $WARN_DAYS days, put a new one there"
 }
 
 # holds_only_certificates FILE

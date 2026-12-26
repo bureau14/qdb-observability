@@ -985,6 +985,10 @@ What to know when reading an alert:
   watched, not repaired.
 - **Labels.** `severity` is `critical` or `warning`. `category` is
   `availability`, `database`, `rest`, `host`, `log` or `monitoring`.
+- **Server certificate needs attention.** The server warns once a day while your
+  own certificate has less than 21 days left or the nodes will not trust it. The
+  alert then fires for about an hour, and again the next day. It keeps firing
+  while the server cannot read its secrets or refuses what is in them.
 
 The rules cannot report that the whole monitoring server is gone. For that,
 let something outside of it ask `https://<server>/api/health` regularly.
