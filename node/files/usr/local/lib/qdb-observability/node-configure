@@ -91,6 +91,15 @@ warn_unless_loopback() {
   esac
 }
 
+# require_https NAME URL
+# For a node with a push token, which http would send in clear text.
+require_https() {
+  case "$2" in
+    https://*) ;;
+    *) die "$1 must start with https:// when QDB_OBS_PUSH_SECRET_ID is set" ;;
+  esac
+}
+
 # region_of SECRET_ID
 # The region inside an ARN, else the region of this instance.
 region_of() {
@@ -334,6 +343,10 @@ loki_url=$(setting QDB_OBS_LOKI_URL "${server:+https://$server:8443/loki/api/v1/
 [ -n "$remote_write_url$loki_url" ] || die "QDB_OBS_SERVER is not set in $SETTINGS"
 [ -n "$remote_write_url" ] || die "QDB_OBS_REMOTE_WRITE_URL is not set in $SETTINGS"
 [ -n "$loki_url" ] || die "QDB_OBS_LOKI_URL is not set in $SETTINGS"
+[ -z "$(setting QDB_OBS_PUSH_SECRET_ID "")" ] || {
+  require_https QDB_OBS_REMOTE_WRITE_URL "$remote_write_url"
+  require_https QDB_OBS_LOKI_URL "$loki_url"
+}
 [ -z "$server" ] || [ -n "$(setting QDB_OBS_PUSH_SECRET_ID "")" ] ||
   warn "QDB_OBS_PUSH_SECRET_ID is not set: the monitoring server refuses pushes without a token"
 collector_address=$(setting QDB_OBS_COLLECTOR_ADDRESS 127.0.0.1:9471)
