@@ -107,10 +107,16 @@ sign_server_certificate() {
     -keyout "$WORK/server.key" -out "$WORK/server.crt"
 }
 
+# Loads both files as nginx does: the key must fit the first certificate, and
+# every certificate after that one must be readable too.
 certificate_fits_key() {
-  k=$(openssl pkey -in "$WORK/server.key" -passin pass: -pubout 2>/dev/null) &&
-    c=$(openssl x509 -in "$WORK/server.crt" -noout -pubkey 2>/dev/null) &&
-    [ "$k" = "$c" ]
+  python3 -c '
+import ssl, sys
+try:
+    ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(*sys.argv[1:], password="")
+except (OSError, ValueError):
+    sys.exit(1)
+' "$WORK/server.crt" "$WORK/server.key"
 }
 
 # certificate_covers_server DIRECTORY
@@ -150,7 +156,7 @@ refuse_or_warn() {
 # A certificate that nginx cannot use is always refused.
 take_operator_certificate() {
   printf '%s' "$1" | field private_key >"$WORK/server.key"
-  certificate_fits_key || die "certificate and private_key in the TLS secret do not belong together"
+  certificate_fits_key || die "certificate and private_key in the TLS secret do not belong together, or one of them cannot be read"
   certificate_covers_server "$WORK" ||
     refuse_or_warn "the certificate in the TLS secret has no subject alternative name for ${dns_name:-$address}"
   certificate_is_trusted "$WORK" ||
@@ -278,7 +284,9 @@ place() {
 }
 
 # The nodes are told of a CA before nginx uses its certificate, and nothing
-# that nginx reads is replaced before everything succeeded.
+# that nginx reads is replaced before everything succeeded. The CA goes out
+# last: after it no call can fail and leave the nodes with a CA that nginx does
+# not use. The accepted tokens are then those from before a new CA.
 apply() {
   address=$(hostname -I | cut -d' ' -f1)
   dns_name=$(setting QDB_OBS_DNS_NAME '')
@@ -289,8 +297,8 @@ apply() {
   lock_push_secret
   push_secret=$(fill_secret "$push_secret_id" new_push_secret) ||
     die "cannot read or fill the secret $push_secret_id"
-  publish_ca "$push_secret"
   write_token_map "$push_secret"
+  publish_ca "$push_secret"
 
   # nginx does not read ca.crt. The next run judges the certificate by it.
   place ca.crt
