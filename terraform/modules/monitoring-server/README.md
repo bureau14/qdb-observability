@@ -167,7 +167,7 @@ itself, as the cluster `monitoring`. When Grafana does not answer after five min
 | `root_volume_size_gb`           | `number`      | `16`           | At least the size of the root snapshot of the image                                                                      |
 | `data_volume_size_gb`           | `number`      | `20`           | Volume for Grafana's database and the newest metrics and logs                                                            |
 | `data_volume_iops`              | `number`      | `3000`         | From 3000 to 80000                                                                                                       |
-| `data_volume_throughput_mibps`  | `number`      | `125`          | From 125 to 2000                                                                                                         |
+| `data_volume_throughput_mibps`  | `number`      | `125`          | From 125 to 2000. Some releases of the AWS provider refuse more than 1000                                                |
 | `bucket_name`                   | `string`      | `""`           | Existing bucket that no other running monitoring server uses. Empty creates one                                          |
 | `metrics_retention_days`        | `number`      | `30`           | From 1 to 3650                                                                                                           |
 | `logs_retention_days`           | `number`      | `30`           | From 1 to 3650                                                                                                           |
