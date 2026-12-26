@@ -1453,6 +1453,7 @@ The alert rules are in
 | Alert rules are not evaluated                | Evaluations failed or were skipped in the last 5 minutes                 | 10 minutes    |
 | Alert notifications fail                     | A notification failed in the last 15 minutes                             | at once       |
 | Loki does not accept logs                    | Loki answered pushes with a 5xx status in the last 5 minutes             | 5 minutes     |
+| Loki does not delete old logs                | Loki did not apply the retention of the logs in the last 6 hours         | 5 minutes     |
 | Object storage fails                         | Requests of Mimir or Loki to the bucket failed in the last 10 minutes    | 15 minutes    |
 | Metrics are lost on the way to the server    | Alloy lost samples in the last 5 minutes                                 | 5 minutes     |
 | Logs are lost on the way to the server       | Alloy dropped log lines in the last 5 minutes                            | 5 minutes     |
