@@ -10,10 +10,12 @@
 params.local.*
 *.local.*
 
-# The settings of a node and the keys of QuasarDB users.
+# The settings of a node, the keys of QuasarDB users, and certificates.
 node.env
 !packer/monitoring-server/files/etc/qdb-observability/node.env
 *.key
+*.pem
+*.crt
 
 # Tool state
 .terraform/
