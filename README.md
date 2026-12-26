@@ -375,8 +375,9 @@ print(json.dumps({n: open(f).read() for n, f in zip(names, sys.argv[1:])}))' \
   certificate.pem private_key.pem ca_certificate.pem > tls.local.json)
 ```
 
-The server hands `ca_certificate` on to every node. It refuses one that holds a
-private key, or anything else that is not a certificate.
+The server hands the certificates in `ca_certificate` on to every node, without
+any text around them. It refuses a `ca_certificate` that has no certificate, or
+that also holds a private key or another PEM block.
 
 Delete the file, and run `sudo systemctl restart qdb-observability-tls` on the
 server or wait for the next day. The server looks at the secret at every boot
