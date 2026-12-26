@@ -138,11 +138,30 @@ take_operator_certificate() {
     warn "nodes will not trust the certificate in the TLS secret: it has expired, or ca_certificate there is not its CA"
 }
 
+# holds_only_certificates FILE
+# Whether the file has certificates that a node can load, and no private key
+# or other block beside them.
+holds_only_certificates() {
+  python3 -c '
+import ssl, sys
+try:
+    with open(sys.argv[1]) as f:
+        text = f.read()
+    ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=text)
+except (OSError, TypeError, ValueError):
+    sys.exit(1)
+sys.exit(text.count("-----BEGIN") != text.count("-----BEGIN CERTIFICATE-----"))
+' "$1"
+}
+
 # prepare_certificate TLS_SECRET
 # Leaves server.crt, server.key and ca.crt in $WORK. The last one is empty
-# for a certificate of a public CA.
+# for a certificate of a public CA. It goes into the push secret, which every
+# node can read, so a key that was pasted into it must not get that far.
 prepare_certificate() {
   printf '%s' "$1" | field ca_certificate >"$WORK/ca.crt" || die "cannot use the secret $tls_secret_id"
+  [ ! -s "$WORK/ca.crt" ] || holds_only_certificates "$WORK/ca.crt" ||
+    die "ca_certificate in the TLS secret must hold certificates in PEM form and nothing else, because every node can read it"
   printf '%s' "$1" | field certificate >"$WORK/server.crt"
   if [ -s "$WORK/server.crt" ]; then
     take_operator_certificate "$1"

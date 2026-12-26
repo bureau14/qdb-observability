@@ -361,6 +361,9 @@ The value is a JSON object of texts in PEM form, with a line break written as
 }
 ```
 
+The server hands `ca_certificate` on to every node. It refuses one that holds a
+private key, or anything else that is not a certificate.
+
 Delete the file, and run `sudo systemctl start qdb-observability-tls` on the
 server or wait for the next day. The server looks at the secret at every boot
 and once a day, so a renewed certificate needs the same two steps and no
