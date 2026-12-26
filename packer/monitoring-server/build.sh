@@ -14,9 +14,14 @@
 set -euo pipefail
 
 DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-MANIFEST=$DIR/packer-manifest.json
 PARAMETER=/qdb/observability/server/ami-id
 REGION=${AWS_REGION:-${AWS_DEFAULT_REGION:-}}
+
+# Every run has a manifest of its own, so that two builds in one checkout
+# cannot take each other's image.
+WORK_DIR=$(mktemp -d)
+trap 'rm -rf "$WORK_DIR"' EXIT
+MANIFEST=$WORK_DIR/packer-manifest.json
 
 fail() {
   echo "build.sh: $*" >&2
@@ -36,23 +41,23 @@ source_commit() {
 }
 
 # build_image COMMIT [PACKER BUILD OPTION...]
-# Packer adds to a manifest that exists, and leaves it alone when a build
-# fails. Without the old one, the id in it can only be that of this build.
 # Of two values for one variable Packer takes the last, so an option cannot
 # send the image to another region than the parameter.
 build_image() {
   commit=$1
   shift
-  rm -f "$MANIFEST"
   packer init "$DIR" >&2
-  packer build "$@" -var "region=$REGION" -var "git_commit=$commit" "$DIR" >&2
+  packer build "$@" -var "region=$REGION" -var "git_commit=$commit" \
+    -var "manifest_path=$MANIFEST" "$DIR" >&2
 }
 
-# The manifest names the image as <region>:<image id>.
+# The manifest names the image as <region>:<image id>. Anything else than one
+# image fails here, before it is written to the parameter.
 image_from_manifest() {
   python3 -I -c '
-import json, sys
-print(json.load(open(sys.argv[1]))["builds"][-1]["artifact_id"].split(":")[1])
+import json, re, sys
+[build] = json.load(open(sys.argv[1]))["builds"]
+print(re.fullmatch("[^:]+:(ami-(?:[0-9a-f]{8}|[0-9a-f]{17}))", build["artifact_id"])[1])
 ' "$MANIFEST"
 }
 
@@ -84,6 +89,6 @@ publish_image() {
 [ -n "$REGION" ] || fail "set AWS_REGION to the region to build in"
 commit=$(source_commit) || fail "cannot tell the commit; build from a git clone of the repository"
 build_image "$commit" "$@"
-image=$(image_from_manifest) || fail "cannot read the image id from $MANIFEST"
+image=$(image_from_manifest) || fail "cannot read the image id from the manifest of Packer; the output of Packer above names the image"
 publish_image "$image"
 echo "$image"
