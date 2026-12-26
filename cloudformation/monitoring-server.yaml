@@ -28,8 +28,10 @@
 #   and the security groups get names that CloudFormation generates from the
 #   stack name. Terraform names them "<name>-...", with the name cut to 30
 #   characters for the bucket, the policy, the role and the profile, and with
-#   "qdb-" in front of a security group name that would start with "sg-". The
-#   Name tags are the same.
+#   "qdb-" in front of a security group name that would start with "sg-" and of
+#   a bucket name that would start with a prefix that S3 reserves (xn--,
+#   sthree-, amzn-s3-demo-). A stack whose name starts with one of these needs
+#   ServerBucketName, or another name. The Name tags are the same.
 # - The permissions of the role are part of the role, and the settings of the
 #   bucket part of the bucket. In Terraform they are resources of their own.
 # - When ServerBucketName is set later, a bucket that the stack made and that
