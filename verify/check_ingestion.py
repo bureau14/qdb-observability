@@ -17,10 +17,10 @@ server logs the refused requests in the journal of nginx and sends these lines
 to Loki, where they count as warnings of the monitoring server.
 
 With --all-ports it also checks that Grafana's port serves no plain HTTP and
-that the server's other ports are closed. For that the security group of the
-server must admit this node to all TCP ports for the time of the check, and a
-group of this node must let it out to them. The groups would otherwise answer
-in place of the server.
+that the ports of the programs behind nginx are closed. For that the security
+group of the server must admit this node to these ports for the time of the
+check, and a group of this node must let it out to them. The groups would
+otherwise answer in place of the server. The README lists the ports.
 
 Prints one line per check, and never the token.
 
@@ -43,9 +43,10 @@ from typing import NamedTuple
 ALLOY_ENV = pathlib.Path("/run/qdb-observability/alloy.env")
 
 UI_PORT = 443
-# Grafana, Loki, Mimir, the gRPC ports of Mimir and Loki, Alloy. Port 9090 is
-# that of Prometheus, which earlier images had.
-CLOSED_PORTS = [3000, 3100, 9009, 9095, 9096, 12345, 9090]
+# Grafana, Loki, the gossip port of Mimir, Mimir, Prometheus, which earlier
+# images had, the gRPC ports of Mimir and Loki, Alloy. The README opens these
+# and UI_PORT for the time of the check.
+CLOSED_PORTS = [3000, 3100, 7946, 9009, 9090, 9095, 9096, 12345]
 
 TIMEOUT_S = 10
 
@@ -359,7 +360,7 @@ def parse_arguments():
     p.add_argument(
         "--all-ports",
         action="store_true",
-        help="also check the ports that a node does not reach; needs a rule for all TCP ports",
+        help="also check the ports that a node need not reach; the security groups must allow them",
     )
     return p.parse_args()
 
