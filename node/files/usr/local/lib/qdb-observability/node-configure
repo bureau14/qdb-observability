@@ -15,6 +15,12 @@
 
 set -eu
 
+# Before Alloy and the collector start, this runs as root but with the working
+# directory and the HOME of their accounts. Python, aws and curl read code and
+# settings from both, and an account must not get anything run as root.
+cd /
+export HOME=/root
+
 SETTINGS=/etc/qdb-observability/node.env
 FRAGMENTS=/usr/local/share/qdb-observability/alloy
 EXTRA_FRAGMENTS=/etc/qdb-observability/alloy.d
@@ -110,7 +116,7 @@ fetch_secret() {
 # is_user_key FILE
 # A QuasarDB user security file is a JSON object that holds a secret_key.
 is_user_key() {
-  python3 -c '
+  python3 -I -c '
 import json, sys
 try:
     key = json.load(open(sys.argv[1]))
@@ -158,7 +164,7 @@ let_alloy_read_qdb_logs() {
 # digits, and the certificates to trust as PEM text or an empty text. Any
 # other value is refused, so that a slip in it never replaces files that work.
 split_push_secret() {
-  python3 -c '
+  python3 -I -c '
 import json, re, ssl, sys
 
 def certificates_load(text):
