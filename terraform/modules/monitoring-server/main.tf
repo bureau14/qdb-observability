@@ -67,6 +67,13 @@ locals {
   # suffix, so a shortened name cannot collide.
   iam_name_prefix = "${substr(var.name, 0, 30)}-server-"
 
+  # S3 allows 37 characters for a bucket prefix, and lowercase only. AWS appends
+  # a unique suffix, so a shortened name cannot collide. S3 reserves the
+  # prefixes in the pattern, and a valid name such as "sthree-example" would
+  # give one.
+  short_bucket_prefix = "${lower(substr(var.name, 0, 30))}-"
+  bucket_prefix       = can(regex("^(xn--|sthree-|amzn-s3-demo-)", local.short_bucket_prefix)) ? "qdb-${local.short_bucket_prefix}" : local.short_bucket_prefix
+
   # The bucket for metrics and logs: the caller's, or else one made here.
   creates_bucket = var.bucket_name == ""
   bucket_name    = local.creates_bucket ? one(aws_s3_bucket.data[*].bucket) : var.bucket_name
@@ -281,9 +288,7 @@ resource "aws_secretsmanager_secret" "push" {
 resource "aws_s3_bucket" "data" {
   count = local.creates_bucket ? 1 : 0
 
-  # S3 allows 37 characters here, and lowercase only. AWS appends a unique
-  # suffix, so a shortened name cannot collide.
-  bucket_prefix = "${lower(substr(var.name, 0, 30))}-"
+  bucket_prefix = local.bucket_prefix
 
   tags = merge(var.tags, { Name = "${var.name}-bucket" })
 }
