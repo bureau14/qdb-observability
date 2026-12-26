@@ -435,7 +435,18 @@ a server in another zone that takes the bucket over. The same holds before
 AWS does not wait long for an instance that shuts down, so stop the services
 yourself first, in a [shell](#get-a-shell) on the server:
 
-1. Stop nginx, so that the nodes hold back what they have, then Grafana, then
+1. Both stores must be running, because only a store that runs uploads at its
+   stop. This prints `ready` twice:
+
+   ```sh
+   curl http://127.0.0.1:9009/ready
+   curl http://127.0.0.1:3100/ready
+   ```
+
+   When it does not, run `sudo systemctl start mimir loki` and wait until it does.
+   The steps below do not notice a store that never ran.
+
+2. Stop nginx, so that the nodes hold back what they have, then Grafana, then
    the stores. The second command returns when the uploads are done:
 
    ```sh
@@ -443,13 +454,13 @@ yourself first, in a [shell](#get-a-shell) on the server:
    sudo systemctl stop mimir loki
    ```
 
-2. Both must have ended well. This prints `Result=success` twice:
+3. Both must have ended well. This prints `Result=success` twice:
 
    ```sh
    systemctl show -p Result mimir loki
    ```
 
-3. Mimir keeps a list of the blocks that it uploaded. This prints the blocks on
+4. Mimir keeps a list of the blocks that it uploaded. This prints the blocks on
    the volume that are not on it, and should print nothing:
 
    ```sh
@@ -459,7 +470,7 @@ yourself first, in a [shell](#get-a-shell) on the server:
      done'
    ```
 
-4. The journal names the errors of the stop. This should print nothing either.
+5. The journal names the errors of the stop. This should print nothing either.
    Choose the time so that it covers the stop and not much more:
 
    ```sh
