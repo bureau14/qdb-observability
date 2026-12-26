@@ -600,8 +600,8 @@ do not wait for the alert "Disk almost full", at 5%: Loki refuses new logs from
 90% use on, until space is free again.
 
 **An EBS volume cannot shrink.** The default was 50 GiB before the metrics and
-logs moved to the bucket. A deployment from that time that never set the size
-must set it to 50 now, see [Replace the image](#replace-the-image).
+logs moved to the bucket. A deployment from that time keeps the size that its
+volume has: 50 when you never set it, see [Replace the image](#replace-the-image).
 
 ### Trust the certificate of the server
 
@@ -960,6 +960,15 @@ server will reach the bucket. Otherwise it takes in nothing that belongs there:
   `s3:AbortMultipartUpload` on its objects. With `kms_key_arn` it must also
   allow `kms:Decrypt` and `kms:GenerateDataKey` through S3.
 
+**From a version whose data volume had 50 GiB by default**, keep the size that the
+volume has. When you never set it, set `data_volume_size_gb` to 50 before the
+update, or keep `ServerDataVolumeSizeGb` at `"50"` in your parameters file. The
+default is 20 now, and an EBS volume cannot shrink: AWS refuses the change, and
+the `apply` or the stack update fails. An `apply` that also brings a new image can
+have removed the old instance by then. Only a new volume can be smaller, from a
+new deployment or from the replacement that [The data volume](#the-data-volume)
+shows for OpenTofu and Terraform. It starts with an empty database of Grafana.
+
 **From a version that kept the metrics or the logs on the data volume**, those
 from before are not copied to the bucket, and Grafana no longer shows them. The
 users, dashboards and silences in Grafana stay. The old metrics and logs still
@@ -973,14 +982,6 @@ sudo rm -rf /var/lib/observability/prometheus /var/lib/observability/loki
 Take care to name these two directories exactly. Mimir and Loki now keep their
 files in `/var/lib/observability/stores`, which must stay. Nothing deletes the
 two directories by itself.
-
-**From a version whose data volume had 50 GiB by default**, set
-`data_volume_size_gb` to 50 before the update, or keep `ServerDataVolumeSizeGb`
-at `"50"` in your parameters file. The default is 20 now, and an EBS volume
-cannot shrink: AWS refuses the change, and the `apply` or the stack update fails.
-An `apply` that also brings a new image can have removed the old instance by
-then. Only a new deployment gets a smaller volume, and it starts with an empty
-database of Grafana.
 
 A newer image may number its system users differently. The server hands
 the directories on the data volume to the right users when it starts.
