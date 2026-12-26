@@ -340,7 +340,9 @@ For the browser there are three ways:
   the account can read.
 - **Give the server a certificate** that the browsers trust already.
 
-For the last one, set `dns_name` to the name in the certificate and apply.
+For the last one, set `dns_name` to the name in the certificate and apply. The
+certificate must have that name as a subject alternative name. Alloy and browsers
+ignore a name that is only the common name.
 Then write the certificate into the TLS secret, from a file outside any git
 checkout. In a checkout of this repository, and only there, git ignores the name
 `tls.local.json`:
@@ -368,14 +370,21 @@ Delete the file, and run `sudo systemctl start qdb-observability-tls` on the
 server or wait for the next day. The server looks at the secret at every boot
 and once a day, so a renewed certificate needs the same two steps and no
 restart. A certificate that does not fit its key is refused and the old one
-stays until the next boot. The server keeps no certificate on its disk, so
-after a boot nginx does not start until the secret is right. One that has
-expired, that covers neither the name nor the address, or that its
-`ca_certificate` did not sign is used, with a warning in the journal:
+stays until the next boot. So is one that has expired, that does not cover
+`dns_name` (without a `dns_name`, the address), or that its `ca_certificate` did
+not sign. The journal says why:
 
 ```
 sudo journalctl -b -u qdb-observability-tls -u nginx
 ```
+
+While a certificate is refused, the server also takes no new push token, so do
+not rotate the token then.
+
+The server keeps no certificate on its disk, so after a boot there is no old one.
+nginx then does not start while the certificate does not fit its key or
+`ca_certificate` is refused. A certificate that has expired, or has the wrong name
+or CA, is used with a warning in the journal, so that you can open Grafana. The nodes refuse it and hold their data back.
 
 The nodes learn of another CA through the push secret, within 20 minutes.
 Until then they refuse the new certificate, hold their data back and send it

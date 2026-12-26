@@ -113,29 +113,48 @@ certificate_fits_key() {
     [ "$k" = "$c" ]
 }
 
+# certificate_covers_server DIRECTORY
+# With a DNS name, every URL of the deployment has that name and not the
+# address. It must be a subject alternative name: Alloy and browsers ignore
+# the common name, which openssl accepts when there is no such name.
 certificate_covers_server() {
-  openssl x509 -in "$WORK/server.crt" -noout -checkip "$address" | grep -q 'does match' ||
-    { [ -n "$dns_name" ] &&
-      openssl x509 -in "$WORK/server.crt" -noout -checkhost "$dns_name" | grep -q 'does match'; }
+  if [ -z "$dns_name" ]; then
+    openssl x509 -in "$1/server.crt" -noout -checkip "$address" 2>/dev/null | grep -q 'does match'
+    return
+  fi
+  openssl x509 -in "$1/server.crt" -noout -ext subjectAltName 2>/dev/null | grep -q 'DNS:' &&
+    openssl x509 -in "$1/server.crt" -noout -checkhost "$dns_name" | grep -q 'does match'
 }
 
+# certificate_is_trusted DIRECTORY
 # With a private CA only that one counts, as on a node. It can be one that
 # another CA signed: a node does not ask for the root behind it.
 certificate_is_trusted() {
-  if [ -s "$WORK/ca.crt" ]; then set -- -no-CApath -no-CAstore -CAfile "$WORK/ca.crt"; else set --; fi
-  openssl verify "$@" -partial_chain -purpose sslserver -untrusted "$WORK/server.crt" "$WORK/server.crt" >/dev/null 2>&1
+  crt=$1/server.crt
+  if [ -s "$1/ca.crt" ]; then set -- -no-CApath -no-CAstore -CAfile "$1/ca.crt"; else set --; fi
+  openssl verify "$@" -partial_chain -purpose sslserver -untrusted "$crt" "$crt" >/dev/null 2>&1
+}
+
+# refuse_or_warn MESSAGE
+# For a certificate that the nodes will not accept. It never takes the place
+# of a good one. When there is none, as at a boot, it is used all the same:
+# without a certificate nginx would not start, and nobody could open Grafana.
+refuse_or_warn() {
+  if certificate_covers_server "$TLS" && certificate_is_trusted "$TLS"; then
+    die "$1; the certificate in use stays"
+  fi
+  warn "$1"
 }
 
 # take_operator_certificate TLS_SECRET
-# A certificate that nginx cannot use is refused. One that the nodes will not
-# accept is used with a warning: they try again, and lose nothing meanwhile.
+# A certificate that nginx cannot use is always refused.
 take_operator_certificate() {
   printf '%s' "$1" | field private_key >"$WORK/server.key"
   certificate_fits_key || die "certificate and private_key in the TLS secret do not belong together"
-  certificate_covers_server ||
-    warn "the certificate in the TLS secret covers neither the address $address nor the DNS name '$dns_name'"
-  certificate_is_trusted ||
-    warn "nodes will not trust the certificate in the TLS secret: it has expired, or ca_certificate there is not its CA"
+  certificate_covers_server "$WORK" ||
+    refuse_or_warn "the certificate in the TLS secret has no subject alternative name for ${dns_name:-$address}"
+  certificate_is_trusted "$WORK" ||
+    refuse_or_warn "nodes will not trust the certificate in the TLS secret: it has expired, or ca_certificate there is not its CA"
 }
 
 # holds_only_certificates FILE
@@ -273,6 +292,8 @@ apply() {
   publish_ca "$push_secret"
   write_token_map "$push_secret"
 
+  # nginx does not read ca.crt. The next run judges the certificate by it.
+  place ca.crt
   place server.key
   place server.crt
   place push-tokens.conf
