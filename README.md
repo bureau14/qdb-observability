@@ -626,12 +626,15 @@ Leave the services stopped, delete the two directories, and then apply:
 sudo rm -rf /var/lib/observability/stores/mimir /var/lib/observability/stores/loki
 ```
 
-The server makes them again when it starts. Without this the history is split
-between the buckets. Loki uploads index files to the new bucket, also those that
-the old one has, and they name logs that only the old bucket holds. Queries for
-those logs then fail. Mimir uploads only the metrics that the old bucket had not
-received. Those that it had received stay visible for a while, and then
-disappear.
+The server makes them again when the instance starts. If the apply does not get
+that far, run `sudo systemctl restart qdb-observability-server` before you start
+the services again. Mimir and Loki cannot make the directories themselves.
+
+Without this deletion the history is split between the buckets. Loki uploads
+index files to the new bucket, also those that the old one has, and they name
+logs that only the old bucket holds. Queries for those logs then fail. Mimir
+uploads only the metrics that the old bucket had not received. Those that it had
+received stay visible for a while, and then disappear.
 
 While the server is away the nodes hold back what they cannot deliver and
 send it when the server is back. This has limits. Metrics are held for about
