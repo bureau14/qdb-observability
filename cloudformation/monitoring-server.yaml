@@ -36,7 +36,7 @@
 #   holds objects stays behind and no longer belongs to the stack. Terraform
 #   reports an error, unless the bucket was taken out of its state before.
 # - A bucket whose deletion fails keeps its settings and its policy. Terraform
-#   has deleted them by then.
+#   has deleted them by then, all but the block on public access.
 # - The instance does not wait for the policy of the bucket, which exists only
 #   with a bucket of the stack. Terraform creates the policy first.
 # - A rule that someone adds by hand to the ingest clients group stays.
