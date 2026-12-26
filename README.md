@@ -332,8 +332,11 @@ logs again. On an empty data volume the newest metrics can take a minute or two
 to appear. Nothing says so meanwhile.
 
 `metrics_retention_days` and `logs_retention_days` say how long the bucket keeps
-them. The server deletes what is older by itself. There is no other limit: the
-bucket has room for everything, and costs grow with what it holds.
+them. The server deletes what is older by itself, but not at once. Metrics go half
+a day to a day and a half after their retention ends, because Mimir deletes whole
+blocks of up to a day and waits half a day before it does. Logs go a few hours
+after theirs. There is no other limit: the bucket has room for everything, and
+costs grow with what it holds.
 
 Without `bucket_name` the deployment creates the bucket. It is encrypted, with
 your key when `kms_key_arn` is set, admits no public access and no plain HTTP,
