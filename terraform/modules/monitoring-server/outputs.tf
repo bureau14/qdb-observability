@@ -58,6 +58,11 @@ output "data_volume_id" {
   value       = aws_ebs_volume.data.id
 }
 
+output "bucket_name" {
+  description = "Name of the S3 bucket for metrics and logs, created or passed in."
+  value       = local.bucket_name
+}
+
 output "iam_role_name" {
   description = "Name of the IAM role of the server."
   value       = aws_iam_role.server.name

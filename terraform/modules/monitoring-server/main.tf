@@ -1,6 +1,12 @@
-# The monitoring server: one instance, its data volume, its address and its
-# access rules. cloudformation/monitoring-server.yaml creates the same
+# The monitoring server: one instance, its data volume, its bucket, its address
+# and its access rules. cloudformation/monitoring-server.yaml creates the same
 # resources; a change here belongs there too.
+
+data "aws_partition" "current" {}
+
+data "aws_region" "current" {}
+
+data "aws_caller_identity" "current" {}
 
 data "aws_subnet" "server" {
   id = var.subnet_id
@@ -61,6 +67,18 @@ locals {
   # suffix, so a shortened name cannot collide.
   iam_name_prefix = "${substr(var.name, 0, 30)}-server-"
 
+  # S3 allows 37 characters for a bucket prefix, and lowercase only. AWS appends
+  # a unique suffix, so a shortened name cannot collide. S3 reserves the
+  # prefixes in the pattern, and a valid name such as "sthree-example" would
+  # give one.
+  short_bucket_prefix = "${lower(substr(var.name, 0, 30))}-"
+  bucket_prefix       = can(regex("^(xn--|sthree-|amzn-s3-demo-)", local.short_bucket_prefix)) ? "qdb-${local.short_bucket_prefix}" : local.short_bucket_prefix
+
+  # The bucket for metrics and logs: the caller's, or else one made here.
+  creates_bucket = var.bucket_name == ""
+  bucket_name    = local.creates_bucket ? one(aws_s3_bucket.data[*].bucket) : var.bucket_name
+  bucket_arn     = "arn:${data.aws_partition.current.partition}:s3:::${local.bucket_name}"
+
   # The AMI holds all boot logic; these settings are its only input. The text
   # is byte for byte the one that the CloudFormation template renders.
   user_data = <<-EOT
@@ -75,6 +93,7 @@ locals {
           QDB_OBS_TLS_SECRET_ID=${aws_secretsmanager_secret.tls.arn}
           QDB_OBS_PUSH_SECRET_ID=${aws_secretsmanager_secret.push.arn}
           QDB_OBS_DNS_NAME=${var.dns_name}
+          QDB_OBS_BUCKET=${local.bucket_name}
           QDB_OBS_ALERT_SNS_TOPIC_ARN=${var.alert_sns_topic_arn}
           QDB_OBS_METRICS_RETENTION_DAYS=${var.metrics_retention_days}
           QDB_OBS_LOGS_RETENTION_DAYS=${var.logs_retention_days}
@@ -199,8 +218,8 @@ resource "aws_vpc_security_group_ingress_rule" "ingest_prefix_list" {
 
 ## Security group rules: egress
 
-# The server calls Secrets Manager, Systems Manager and SNS, all over HTTPS and
-# at public addresses that are not fixed. The DNS and time services of the VPC
+# Secrets Manager, Systems Manager, S3 and SNS all answer over HTTPS and at
+# public addresses that are not fixed. The DNS and time services of the VPC
 # need no rule: security groups do not filter them.
 resource "aws_vpc_security_group_egress_rule" "https" {
   security_group_id = aws_security_group.server.id
@@ -252,6 +271,110 @@ resource "aws_secretsmanager_secret" "push" {
   recovery_window_in_days = 0
 
   tags = merge(var.tags, { Name = "${var.name}-push" })
+}
+
+## Bucket
+
+# For metrics and logs. All of this exists only when the caller names no
+# bucket. On a bucket that the caller names nothing is set: it has one policy
+# and one lifecycle configuration, and they belong to its owner.
+#
+# A destroy fails while the bucket holds objects, because force_destroy is not
+# set. CloudFormation cannot delete such a bucket either. The README has the
+# order for a removal.
+#
+# The bucket has no versions: the server deletes what is past its retention,
+# and an old version would stay and be paid for.
+resource "aws_s3_bucket" "data" {
+  count = local.creates_bucket ? 1 : 0
+
+  bucket_prefix = local.bucket_prefix
+
+  tags = merge(var.tags, { Name = "${var.name}-bucket" })
+}
+
+# With a customer managed key, S3 would call KMS for every object. A bucket key
+# makes that one call for many of them.
+resource "aws_s3_bucket_server_side_encryption_configuration" "data" {
+  count = local.creates_bucket ? 1 : 0
+
+  bucket = aws_s3_bucket.data[0].id
+
+  rule {
+    bucket_key_enabled = var.kms_key_arn != ""
+
+    apply_server_side_encryption_by_default {
+      sse_algorithm     = var.kms_key_arn == "" ? "AES256" : "aws:kms"
+      kms_master_key_id = var.kms_key_arn == "" ? null : var.kms_key_arn
+    }
+  }
+}
+
+# A destroy removes the settings of the bucket before it fails at a bucket that
+# holds objects. This one stays until the bucket itself goes, so that a bucket
+# that is left behind is still closed to the public.
+resource "aws_s3_bucket_public_access_block" "data" {
+  count = local.creates_bucket ? 1 : 0
+
+  skip_destroy = true
+
+  bucket                  = aws_s3_bucket.data[0].id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+# Removes the parts of an upload that never finished, which no listing of
+# objects shows. No rule may expire objects: the server deletes them itself
+# after their retention, and needs every other one.
+resource "aws_s3_bucket_lifecycle_configuration" "data" {
+  count = local.creates_bucket ? 1 : 0
+
+  bucket = aws_s3_bucket.data[0].id
+
+  rule {
+    id     = "abort-unfinished-uploads"
+    status = "Enabled"
+
+    filter {}
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
+data "aws_iam_policy_document" "bucket" {
+  count = local.creates_bucket ? 1 : 0
+
+  statement {
+    sid       = "DenyPlainHttp"
+    effect    = "Deny"
+    actions   = ["s3:*"]
+    resources = [local.bucket_arn, "${local.bucket_arn}/*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "data" {
+  count = local.creates_bucket ? 1 : 0
+
+  bucket = aws_s3_bucket.data[0].id
+  policy = data.aws_iam_policy_document.bucket[0].json
+
+  # S3 refuses two of these changes to one bucket at the same time.
+  depends_on = [aws_s3_bucket_public_access_block.data]
 }
 
 ## IAM
@@ -375,6 +498,60 @@ data "aws_iam_policy_document" "server" {
         test     = "StringEquals"
         variable = "kms:EncryptionContext:SecretARN"
         values   = local.server_secret_arns
+      }
+    }
+  }
+
+  # A bucket name says nothing about its owner, and a deleted name can be taken
+  # by anybody. The condition, here and below, keeps the metrics and logs in
+  # this account.
+  statement {
+    sid       = "ListBucket"
+    actions   = ["s3:ListBucket"]
+    resources = [local.bucket_arn]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+  }
+
+  # The metrics are below mimir/ and the logs below loki/. Whatever else is in
+  # a bucket that the caller names can be listed by the statement above, but
+  # not read. A condition on the prefix there could turn the 404 for an object
+  # that does not exist into a 403.
+  statement {
+    sid = "UseStoreObjects"
+    actions = [
+      "s3:GetObject",
+      "s3:PutObject",
+      "s3:DeleteObject",
+      "s3:AbortMultipartUpload",
+    ]
+    resources = ["${local.bucket_arn}/mimir/*", "${local.bucket_arn}/loki/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+  }
+
+  # S3 uses the key in the name of the caller. The condition limits the role to
+  # that.
+  dynamic "statement" {
+    for_each = var.kms_key_arn == "" ? [] : [var.kms_key_arn]
+
+    content {
+      sid       = "UseKeyOfBucket"
+      actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
+      resources = [statement.value]
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values   = ["s3.${data.aws_region.current.region}.amazonaws.com"]
       }
     }
   }
@@ -589,10 +766,15 @@ resource "aws_instance" "server" {
 
   # The first boot fills the three secrets, so the network and the permissions
   # must be in place before the instance starts. The server waits ten minutes
-  # for its data volume, so that must exist too.
+  # for its data volume, so that must exist too. The bucket has its settings
+  # before the first object, and keeps them until the server is gone.
   depends_on = [
     aws_ebs_volume.data,
     aws_iam_role_policy.server,
+    aws_s3_bucket_lifecycle_configuration.data,
+    aws_s3_bucket_policy.data,
+    aws_s3_bucket_public_access_block.data,
+    aws_s3_bucket_server_side_encryption_configuration.data,
     aws_vpc_security_group_egress_rule.https,
   ]
 

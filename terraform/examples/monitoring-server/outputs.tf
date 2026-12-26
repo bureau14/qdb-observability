@@ -58,6 +58,11 @@ output "data_volume_id" {
   value       = module.monitoring_server.data_volume_id
 }
 
+output "bucket_name" {
+  description = "Name of the S3 bucket for metrics and logs, created or passed in."
+  value       = module.monitoring_server.bucket_name
+}
+
 output "iam_role_name" {
   description = "Name of the IAM role of the server."
   value       = module.monitoring_server.iam_role_name

@@ -1,6 +1,6 @@
-# The monitoring server: one instance, its data volume, its address and its
-# access rules. terraform/modules/monitoring-server creates the same resources;
-# a change here belongs there too.
+# The monitoring server: one instance, its data volume, its bucket, its address
+# and its access rules. terraform/modules/monitoring-server creates the same
+# resources; a change here belongs there too.
 #
 # The stack name plays the role of the Terraform variable "name", and the tags
 # of the stack play the role of "tags". The stack needs CAPABILITY_IAM.
@@ -24,21 +24,32 @@
 #   interface when the value is emptied or set to the address it has.
 # - The ingress CIDR parameters accept a value with host bits, such as
 #   10.0.1.5/16. Terraform refuses it.
-# - The secrets, the push policy, the role, the instance profile and the
-#   security groups get names that CloudFormation generates from the stack
-#   name. Terraform names them "<name>-...", with the name cut to 30
-#   characters for the policy, the role and the profile, and with "qdb-" in
-#   front of a security group name that would start with "sg-". The Name tags
-#   are the same.
-# - The permissions of the role are part of the role. In Terraform they are a
-#   resource of their own.
+# - The secrets, the bucket, the push policy, the role, the instance profile
+#   and the security groups get names that CloudFormation generates from the
+#   stack name. Terraform names them "<name>-...", with the name cut to 30
+#   characters for the bucket, the policy, the role and the profile, and with
+#   "qdb-" in front of a security group name that would start with "sg-" and of
+#   a bucket name that would start with a prefix that S3 reserves (xn--,
+#   sthree-, amzn-s3-demo-). A stack whose name starts with one of these needs
+#   ServerBucketName, or another name. The Name tags are the same.
+# - The permissions of the role are part of the role, and the settings of the
+#   bucket part of the bucket. In Terraform they are resources of their own.
+# - When ServerBucketName is set later, a bucket that the stack made and that
+#   holds objects stays behind and no longer belongs to the stack. Terraform
+#   reports an error, unless the bucket was taken out of its state before.
+# - A bucket whose deletion fails keeps its settings and its policy. Terraform
+#   has deleted them by then, all but the block on public access.
+# - The instance does not wait for the policy of the bucket, which exists only
+#   with a bucket of the stack. Terraform creates the policy first.
 # - A rule that someone adds by hand to the ingest clients group stays.
 #   Terraform removes it at the next apply.
 # - A changed ingress source replaces its rule. Terraform changes the rule in
 #   place.
 # - A move to another zone or KMS key fails during the update, which is then
 #   rolled back. Terraform refuses it at plan time. When the key setting is
-#   emptied later, Terraform leaves the volumes with the key they have.
+#   emptied later, Terraform leaves the volumes with the key they have, but
+#   takes the key from the role, which then cannot read the objects that are
+#   in the bucket.
 # - A secret that somebody deleted is not made again by an update of the stack.
 #   Terraform makes a new one at the next apply.
 # - The output InstanceId does not exist while the instance is disabled. In
@@ -91,6 +102,7 @@ Metadata:
           - ServerDataVolumeSizeGb
           - ServerDataVolumeIops
           - ServerDataVolumeThroughputMibps
+          - ServerBucketName
           - ServerMetricsRetentionDays
           - ServerLogsRetentionDays
       - Label:
@@ -127,6 +139,8 @@ Metadata:
         default: Data volume IOPS
       ServerDataVolumeThroughputMibps:
         default: Data volume throughput (MiB/s)
+      ServerBucketName:
+        default: Existing bucket for metrics and logs (optional)
       ServerMetricsRetentionDays:
         default: Metrics retention (days)
       ServerLogsRetentionDays:
@@ -142,7 +156,7 @@ Metadata:
       ServerIngestIngressPrefixListId:
         default: Prefix list that may push metrics and logs (optional)
       ServerKmsKeyArn:
-        default: KMS key for the volumes and the secrets (optional)
+        default: KMS key for the volumes, the secrets and the bucket (optional)
       ServerPermissionsBoundaryArn:
         default: Permissions boundary of the server role (optional)
       ServerAlertSnsTopicArn:
@@ -282,6 +296,17 @@ Parameters:
       Provisioned throughput of the data volume in MiB/s, from 125 to 2000. AWS
       allows at most 0.25 per provisioned IOPS. [Type: String] [Example: 125]
 
+  ServerBucketName:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])?$"
+    ConstraintDescription: must be empty or the name of an S3 bucket, not its ARN or URL
+    Description: >-
+      Name of an existing S3 bucket for metrics and logs, in the region of the
+      server. No other running monitoring server may use it: two would show and
+      delete each other's data. The stack changes no setting of it. Leave empty
+      to have a bucket created. [Type: String] [Example: example-bucket]
+
   ServerMetricsRetentionDays:
     Type: String
     Default: "30"
@@ -360,10 +385,11 @@ Parameters:
     ConstraintDescription: must be empty or a KMS key ARN, not an alias
     Description: >-
       ARN of a customer managed KMS key that encrypts the data volume, the root
-      volume and the secrets. Leave empty for the default keys of the account.
-      Decide when the stack is created: the data volume cannot change its key,
-      and an update that tries fails. The key policy must allow the server
-      role, the roles of the nodes and whoever deploys to use the key.
+      volume, the secrets and the bucket that the stack creates. Leave empty
+      for the default keys of the account. Decide when the stack is created:
+      the data volume cannot change its key, and an update that tries fails.
+      The key policy must allow the server role, the roles of the nodes and
+      whoever deploys to use the key.
       [Type: String]
       [Example: arn:aws:kms:us-east-1:111122223333:key/example]
 
@@ -421,6 +447,7 @@ Conditions:
   HasUiIngressSecurityGroup: !Not [!Equals [!Ref ServerUiIngressSecurityGroupId, ""]]
   HasIngestIngressCidr: !Not [!Equals [!Ref ServerIngestIngressCidr, ""]]
   HasIngestIngressPrefixList: !Not [!Equals [!Ref ServerIngestIngressPrefixListId, ""]]
+  CreatesBucket: !Equals [!Ref ServerBucketName, ""]
   HasKmsKey: !Not [!Equals [!Ref ServerKmsKeyArn, ""]]
   HasPermissionsBoundary: !Not [!Equals [!Ref ServerPermissionsBoundaryArn, ""]]
   HasAlertSnsTopic: !Not [!Equals [!Ref ServerAlertSnsTopicArn, ""]]
@@ -432,9 +459,9 @@ Resources:
   # Terraform. EC2 gives every new group an allow-all egress rule, which
   # CloudFormation removes only when the group itself lists an egress rule. A
   # separate resource would add a duplicate of that default rule.
-  # The server calls Secrets Manager, Systems Manager and SNS, all over HTTPS
-  # and at public addresses that are not fixed. The DNS and time services of
-  # the VPC need no rule: security groups do not filter them.
+  # Secrets Manager, Systems Manager, S3 and SNS all answer over HTTPS and at
+  # public addresses that are not fixed. The DNS and time services of the VPC
+  # need no rule: security groups do not filter them.
   ServerSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
@@ -589,6 +616,71 @@ Resources:
         - Key: Name
           Value: !Sub "${AWS::StackName}-push"
 
+  ## Bucket
+
+  # For metrics and logs. Exists only when the caller names no bucket. On a
+  # bucket that the caller names nothing is set: it has one policy and one
+  # lifecycle configuration, and they belong to its owner.
+  # The deletion of the stack fails while the bucket holds objects, as a
+  # Terraform destroy does. The README has the order for a removal.
+  # The bucket has no versions: the server deletes what is past its retention,
+  # and an old version would stay and be paid for.
+  ServerBucket:
+    Type: AWS::S3::Bucket
+    Condition: CreatesBucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Retain
+    Properties:
+      # With a customer managed key, S3 would call KMS for every object. A
+      # bucket key makes that one call for many of them.
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - BucketKeyEnabled: !If [HasKmsKey, true, false]
+            ServerSideEncryptionByDefault:
+              SSEAlgorithm: !If [HasKmsKey, "aws:kms", AES256]
+              KMSMasterKeyID: !If [HasKmsKey, !Ref ServerKmsKeyArn, !Ref AWS::NoValue]
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      # Removes the parts of an upload that never finished, which no listing of
+      # objects shows. No rule may expire objects: the server deletes them
+      # itself after their retention, and needs every other one.
+      LifecycleConfiguration:
+        Rules:
+          - Id: abort-unfinished-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-bucket"
+
+  # Goes with its bucket. CloudFormation deletes the policy before it finds that
+  # it cannot delete the bucket, so without Retain a bucket that is kept would
+  # lose it.
+  ServerBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: CreatesBucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Bucket: !Ref ServerBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyPlainHttp
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt ServerBucket.Arn
+              - !Sub "${ServerBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
   ## IAM
 
   ServerRole:
@@ -692,6 +784,44 @@ Resources:
                         - !Ref ServerAdminSecret
                         - !Ref ServerTlsSecret
                         - !Ref ServerPushSecret
+                - !Ref AWS::NoValue
+              - Sid: ListBucket
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}"
+                  - Bucket: !If [CreatesBucket, !Ref ServerBucket, !Ref ServerBucketName]
+              # The metrics are below mimir/ and the logs below loki/. Whatever
+              # else is in a bucket that the caller names can be listed by the
+              # statement above, but not read. A condition on the prefix there
+              # could turn the 404 for an object that does not exist into a 403.
+              - Sid: UseStoreObjects
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:AbortMultipartUpload
+                Resource:
+                  - !Sub
+                    - "arn:${AWS::Partition}:s3:::${Bucket}/mimir/*"
+                    - Bucket: !If [CreatesBucket, !Ref ServerBucket, !Ref ServerBucketName]
+                  - !Sub
+                    - "arn:${AWS::Partition}:s3:::${Bucket}/loki/*"
+                    - Bucket: !If [CreatesBucket, !Ref ServerBucket, !Ref ServerBucketName]
+              # S3 uses the key in the name of the caller. The condition limits
+              # the role to that.
+              - !If
+                - HasKmsKey
+                - Sid: UseKeyOfBucket
+                  Effect: Allow
+                  Action:
+                    - kms:Decrypt
+                    - kms:GenerateDataKey
+                  Resource: !Ref ServerKmsKeyArn
+                  Condition:
+                    StringEquals:
+                      kms:ViaService: !Sub "s3.${AWS::Region}.amazonaws.com"
                 - !Ref AWS::NoValue
               - !If
                 - HasAlertSnsTopic
@@ -823,21 +953,24 @@ Resources:
       # AMI applies it at every boot, so a changed setting needs only the
       # restart that CloudFormation does on a user-data change.
       UserData:
-        Fn::Base64: !Sub |
-          #cloud-config
-          write_files:
-            - path: /etc/qdb-observability/server.env
-              owner: root:root
-              permissions: "0644"
-              content: |
-                QDB_OBS_NAME=${AWS::StackName}
-                QDB_OBS_ADMIN_SECRET_ID=${ServerAdminSecret}
-                QDB_OBS_TLS_SECRET_ID=${ServerTlsSecret}
-                QDB_OBS_PUSH_SECRET_ID=${ServerPushSecret}
-                QDB_OBS_DNS_NAME=${ServerDnsName}
-                QDB_OBS_ALERT_SNS_TOPIC_ARN=${ServerAlertSnsTopicArn}
-                QDB_OBS_METRICS_RETENTION_DAYS=${ServerMetricsRetentionDays}
-                QDB_OBS_LOGS_RETENTION_DAYS=${ServerLogsRetentionDays}
+        Fn::Base64: !Sub
+          - |
+            #cloud-config
+            write_files:
+              - path: /etc/qdb-observability/server.env
+                owner: root:root
+                permissions: "0644"
+                content: |
+                  QDB_OBS_NAME=${AWS::StackName}
+                  QDB_OBS_ADMIN_SECRET_ID=${ServerAdminSecret}
+                  QDB_OBS_TLS_SECRET_ID=${ServerTlsSecret}
+                  QDB_OBS_PUSH_SECRET_ID=${ServerPushSecret}
+                  QDB_OBS_DNS_NAME=${ServerDnsName}
+                  QDB_OBS_BUCKET=${Bucket}
+                  QDB_OBS_ALERT_SNS_TOPIC_ARN=${ServerAlertSnsTopicArn}
+                  QDB_OBS_METRICS_RETENTION_DAYS=${ServerMetricsRetentionDays}
+                  QDB_OBS_LOGS_RETENTION_DAYS=${ServerLogsRetentionDays}
+          - Bucket: !If [CreatesBucket, !Ref ServerBucket, !Ref ServerBucketName]
       # Puts the tags of the instance on the root volume, including its Name:
       # CloudFormation cannot give the root volume a Name of its own. This
       # happens at creation only, so a later change of the stack tags does not
@@ -918,6 +1051,10 @@ Outputs:
   DataVolumeId:
     Description: ID of the volume that stores the metrics and logs.
     Value: !Ref ServerDataVolume
+
+  BucketName:
+    Description: Name of the S3 bucket for metrics and logs, created or passed in.
+    Value: !If [CreatesBucket, !Ref ServerBucket, !Ref ServerBucketName]
 
   IamRoleName:
     Description: Name of the IAM role of the server.
