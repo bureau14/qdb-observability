@@ -22,6 +22,7 @@ did not pass or there was nothing to check, 2 when the check could not run.
 import argparse
 import base64
 import http.client
+import ipaddress
 import itertools
 import json
 import os
@@ -1000,16 +1001,30 @@ def not_negative_int(text: str) -> int:
     return n
 
 
+def is_loopback(host: str) -> bool:
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def base_url(text: str) -> str:
-    """The URL without a trailing slash. A refused one can hold a password and is not repeated."""
+    """The URL without a trailing slash. A refused one can hold a password and is not repeated.
+
+    The password is sent with every request, so plain HTTP is only for a port forward.
+    """
     try:
         u = urllib.parse.urlsplit(text)
         # Reading the port is what validates it.
-        valid = u.scheme in ("http", "https") and u.hostname and u.port != 0
+        valid = u.hostname and u.port != 0 and (
+            u.scheme == "https" or (u.scheme == "http" and is_loopback(u.hostname))
+        )
     except ValueError:
         valid = False
     if not valid or "@" in text or "?" in text or "#" in text or re.search(r"\s", text):
-        raise argparse.ArgumentTypeError("expected a URL such as https://10.0.0.10")
+        raise argparse.ArgumentTypeError(
+            "expected a URL such as https://10.0.0.10; http:// is only for a loopback address"
+        )
     return text.rstrip("/")
 
 
