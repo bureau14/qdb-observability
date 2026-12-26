@@ -389,7 +389,15 @@ A server that runs goes on, for a while:
 
 - Mimir and Loki go on taking metrics and logs, and keep them on the data volume
   until they can upload them. After about a quarter of an hour the alert "Object
-  storage fails" fires. Watch the free space of the volume from then on.
+  storage fails" fires. Watch the free space of the volume and the free memory
+  of the server from then on. How long the server lasts depends on the load.
+- Loki also keeps in memory what it cannot upload, so the memory can run out
+  before the volume is full. A Loki that dies then comes back only when the
+  bucket answers.
+- Loki refuses new logs at 90% use of the volume. While Loki refuses logs or is
+  down, the nodes hold theirs back.
+- **When the volume is lost during the outage, everything since the outage began
+  is lost**, and what was not uploaded before it.
 - Queries for recent data work, and queries for older data can fail. After 24
   hours without the bucket every query for metrics fails, also one for recent
   data, because Mimir no longer trusts its copy of the list of blocks. The
