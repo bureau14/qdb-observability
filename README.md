@@ -1672,7 +1672,9 @@ is in the output `ingest`: pass `module.monitoring_server.ingest` on in the same
 root, or read it from the state of the server with `terraform_remote_state`.
 Whoever reads the outputs that way can read the whole state. Where that is too
 much, write `ingest` as JSON into an SSM `String` parameter from your root of the
-server, and read it with `jsondecode`. In CloudFormation, give the stack of the
+server. Read it with `jsondecode` from the attribute `insecure_value` of the data
+source `aws_ssm_parameter`: the object holds no secret, and `value` would hide
+it in every plan. In CloudFormation, give the stack of the
 cluster the name of the server's stack as a parameter, here
 `MonitoringStackName`, and import the values:
 

@@ -127,7 +127,9 @@ the private address without one. To read the object from another root through
 those are visible there. Whoever reads the outputs that way can read the whole
 state. Where that is too much, write the object with `jsonencode` into an SSM
 parameter of the type `String` from your root, and read it in the other root
-with `jsondecode`. The README of the repository says
+with `jsondecode` from the attribute `insecure_value` of the data source
+`aws_ssm_parameter`. The object holds no secret, and the attribute `value` would
+hide it in every plan. The README of the repository says
 [what to do with each value](../../../README.md#at-deployment).
 
 The server signs its certificate with a CA of its own, which browsers do not
