@@ -2012,9 +2012,12 @@ test server and replace the server, as that section describes. The version fails
 when a lost volume costs more than two hours, or when a
 planned replacement loses anything. If only the first is wrong, for example
 because `block_ranges_period` is gone, a timer that calls Mimir's documented
-`/ingester/flush` once an hour can take the place of the setting. If that is not
+`/ingester/flush` once an hour can take the place of the setting. It has to pass
+`wait=true`, or the call returns before the flush is done. The status of the
+answer does not say whether the flush worked, so the timer must check that the
+new block is in the bucket, and call again when it is not. If that is not
 enough, or the classic architecture is gone, the way back is Prometheus on the
-data volume with EBS snapshots, while Loki stays on S3. Neither is built. More
+data volume with EBS snapshots, while Loki stays on S3. Neither is built or tested. More
 series than the largest instance that you accept can hold are a reason to leave
 this design too.
 
