@@ -8,6 +8,10 @@
 # bucket_name names, and then run the destroy.
 
 module "monitoring_server" {
+  # This path, and that of the cluster below, work only in a checkout of this
+  # repository. Elsewhere, use
+  # github.com/bureau14/qdb-observability//terraform/modules/monitoring-server?ref=<commit>
+  # and the same with fixtures/opentofu/cluster.
   source = "../../modules/monitoring-server"
 
   name             = var.server_name

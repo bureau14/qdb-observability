@@ -40,6 +40,8 @@ data "terraform_remote_state" "monitoring" {
 # the secret are read at every plan, so a dns_name that the server gets later
 # does that in the next apply here.
 module "cluster" {
+  # This path works only in a checkout of this repository. Elsewhere, use
+  # github.com/bureau14/qdb-observability//fixtures/opentofu/cluster?ref=<commit>
   source = "../../../fixtures/opentofu/cluster"
 
   name = var.name
