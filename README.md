@@ -659,7 +659,9 @@ they wait for up to 20 minutes, as after a rotation of the CA.
    ```
 
    From then on the server accepts the new token and the one before it, so no
-   node is refused.
+   node is refused. When the server refuses the certificate in the TLS secret,
+   the command stops with the reason and makes no token. Put
+   [a good certificate](#trust-the-certificate-of-the-server) there first.
 
 2. Wait 20 minutes. By then every node has read the new token. A node that
    could not read the secret goes on with the old one, and says so in its
