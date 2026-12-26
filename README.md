@@ -588,8 +588,10 @@ What a change does depends on the setting:
   the address go on. Nodes that push to an earlier name hold their data back
   until they have the new one as `QDB_OBS_SERVER`. See
   [A new DNS name while clusters are connected](#a-new-dns-name-while-clusters-are-connected).
-- **The bucket** (`bucket_name`): a stop and a start. Nothing is copied to the
-  other bucket. A bucket that the deployment created and that holds objects is
+- **The bucket** (`bucket_name`): a stop and a start. The metrics and logs so far
+  stay in the old bucket, and Grafana no longer shows them. What is still on the
+  data volume would go to the new bucket, so clear it before you apply, as shown
+  below. A bucket that the deployment created and that holds objects is
   not deleted. CloudFormation leaves it behind, and it no longer belongs to the
   stack. With OpenTofu or Terraform, take it out of the state first, as shown
   in [Remove](#remove). Otherwise they delete its settings, all but the block on
@@ -612,6 +614,22 @@ What a change does depends on the setting:
 
 None of these changes deletes the data volume. A shorter retention does
 delete what is older than the new limit.
+
+**Before the server gets another bucket**, clear what its stores keep on the
+data volume. First
+[check that everything is in the bucket](#check-that-everything-is-in-the-bucket).
+Leave the services stopped, delete the two directories, and then apply:
+
+```sh
+sudo rm -rf /var/lib/observability/stores/mimir /var/lib/observability/stores/loki
+```
+
+The server makes them again when it starts. Without this the history is split
+between the buckets. Loki uploads index files to the new bucket, also those that
+the old one has, and they name logs that only the old bucket holds. Queries for
+those logs then fail. Mimir uploads only the metrics that the old bucket had not
+received. Those that it had received stay visible for a while, and then
+disappear.
 
 While the server is away the nodes hold back what they cannot deliver and
 send it when the server is back. This has limits. Metrics are held for about
