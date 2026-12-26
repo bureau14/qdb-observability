@@ -132,9 +132,10 @@ aws secretsmanager get-secret-value --query SecretString --output text \
 curl --fail --cacert ca.crt "$(tofu output -raw grafana_url)/api/health"
 ```
 
-Import `ca.crt` into the browser, or go on past its warning.
+Import `ca.crt` into the browser before you sign in, so that the password goes
+to this server and to no other.
 [Trust the certificate of the server](../../../README.md#trust-the-certificate-of-the-server)
-says what each of the two means, and how to use a certificate of your own.
+says what that means, and how to use a certificate of your own.
 
 This prints the password of the user `admin`, so do not run it where the
 terminal is recorded or shared:
