@@ -142,6 +142,11 @@ def trust(ca_file):
         raise CannotRun(f"cannot use the CA file {ca_file}: {e}")
     # Python 3.13 refuses private CAs without a key usage, which Alloy accepts.
     context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    # Python before 3.13 refuses an intermediate CA without its root, which
+    # Alloy accepts. Python before 3.10 has no name for the flag.
+    context.verify_flags |= getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0x80000)
+    # Alloy takes no name from the common name of a certificate.
+    context.hostname_checks_common_name = False
     return context
 
 
