@@ -148,7 +148,8 @@ aws secretsmanager get-secret-value --query SecretString --output text \
 Open the address that `tofu output -raw grafana_url` prints, and sign in. The
 folder "QuasarDB" has the dashboards. Until a cluster pushes, see
 [Access](#access), only those for nodes and logs show something: the server
-itself, as the cluster `monitoring`. When Grafana does not answer after five minutes, see
+itself, as the cluster `monitoring`. When Grafana does not answer after five
+minutes, see
 [Check that the server is ready](../../../README.md#check-that-the-server-is-ready).
 
 ## Inputs
@@ -333,8 +334,8 @@ The order matters:
 1. Remove the clusters. A node that still carries the ingest clients group, a
    role that still has the push policy, or a rule of another group in the same
    VPC that names the server's group makes `tofu destroy` fail, and only after it
-   has deleted a part of the server. In one root with the clusters, leave this step out: the
-   `tofu destroy` of step 4 removes them before the server.
+   has deleted a part of the server. In one root with the clusters, leave this
+   step out: the `tofu destroy` of step 4 removes them before the server.
 2. Set `instance_enabled = false` in the module call and run `tofu apply`. A
    server that runs goes on writing into its bucket, once more when it stops.
 3. Empty the bucket that the module created. **Not when another server has taken
