@@ -161,8 +161,9 @@ let_alloy_read_qdb_logs() {
 
 # split_push_secret SECRET_FILE TOKEN_FILE CA_FILE
 # The secret is a JSON object {"token": ..., "ca": ...}: 64 hexadecimal
-# digits, and the certificates to trust as PEM text or an empty text. Any
-# other value is refused, so that a slip in it never replaces files that work.
+# digits, and the certificates to trust as PEM text or an empty text. A
+# value without these two is refused, so that a slip in them never replaces
+# files that work. Other fields are ignored.
 split_push_secret() {
   python3 -I -c '
 import json, re, ssl, sys
