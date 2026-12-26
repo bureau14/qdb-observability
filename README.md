@@ -1463,8 +1463,12 @@ The alert rules are in
 | Loki does not accept logs                    | Loki answered pushes with a 5xx status in the last 5 minutes             | 5 minutes     |
 | Loki does not delete old logs                | Loki did not apply the retention of the logs in the last 6 hours         | 5 minutes     |
 | Object storage fails                         | Requests of Mimir or Loki to the bucket failed in the last 10 minutes    | 15 minutes    |
-| Metrics are lost on the way to the server    | Alloy lost samples in the last 5 minutes                                 | 5 minutes     |
-| Logs are lost on the way to the server       | Alloy dropped log lines in the last 5 minutes                            | 5 minutes     |
+| Index of the metrics in the bucket is old    | Mimir has not renewed its list of the blocks in the bucket for 3 hours   | 5 minutes     |
+| Metrics are not uploaded                     | A block waits for more than an hour, or Mimir could not write one        | 15 minutes    |
+| Metrics in the bucket are not compacted      | Mimir has had no good compaction run for 3 hours                         | 5 minutes     |
+| Metrics series nearly exhausted              | The server holds more than 80% of the series that it accepts             | 5 minutes     |
+| Metrics are lost on the way to the server    | Alloy lost samples in the last 5 minutes                                 | at once       |
+| Logs are lost on the way to the server       | Alloy dropped log lines in the last 5 minutes                            | at once       |
 | Alloy component unhealthy                    | A part of Alloy is unhealthy or has exited                               | 10 minutes    |
 
 Grafana evaluates the first four rules every 30 seconds and the others every
@@ -2091,7 +2095,9 @@ node still has it:
 | A log line over 30 minutes older than the newest one of its stream | `/etc/loki/config.yml`  |
 | The part of a log line above 256 KB, which is cut off and marked   | `/etc/loki/config.yml`  |
 
-The alert "Metrics are lost on the way to the server" fires for the first two.
+The alert "Metrics are lost on the way to the server" fires for the first two,
+also when it happens only once. "Metrics series nearly exhausted" fires at 80% of
+the limit on series.
 The limit on series protects the memory of the server, which Mimir shares with
 Loki and Grafana. It is an upper bound and no promise: how many series the
 default instance can hold has not been measured. To store more, take a larger
