@@ -46,6 +46,10 @@ querier:
   # The default asks S3 only for data older than 12 hours. A server that starts
   # with an empty volume has nothing else to ask.
   query_store_after: 0s
+  # Queries that run at a time; the others wait. The default is 8, and Mimir
+  # takes no value below 4. Together they may hold about 1 GiB, see
+  # max_estimated_memory_consumption_per_query below.
+  max_concurrent: 4
   ring:
     instance_addr: 127.0.0.1
     kvstore:
@@ -126,3 +130,11 @@ limits:
   # for nodes that catch up.
   ingestion_rate: 100000
   ingestion_burst_size: 1000000
+  # Bytes that one query may hold, 256 MiB. A larger one fails with an error
+  # that names this limit, and does not take the memory that the pushes need.
+  # Mimir runs a query over more than a day as one query for each day, and each
+  # of them has this limit. Raise it with the instance type.
+  max_estimated_memory_consumption_per_query: 268435456
+  # The default splits a query into 16 parts that run side by side, each with
+  # the limit above to itself. One process gains little from that.
+  query_sharding_total_shards: 0
