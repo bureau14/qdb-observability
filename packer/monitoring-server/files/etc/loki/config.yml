@@ -48,8 +48,9 @@ ingester:
     # default is to leave it to the replay at the next start.
     flush_on_shutdown: true
     # How much memory the replay after a crash may use before it flushes. It
-    # must stay below the memory that server-configure gives Loki.
-    replay_memory_ceiling: 400MB
+    # must stay below the memory that server-configure gives Loki, so that
+    # script sets both.
+    replay_memory_ceiling: ${QDB_OBS_REPLAY_CEILING}
 
 schema_config:
   configs:

@@ -69,21 +69,21 @@ store_directory() {
 }
 
 # memory_share PERCENT
-# That share of the memory of this host, in the form that GOMEMLIMIT takes. A
-# Go program that comes near its limit collects garbage more often. Without
-# one it takes more memory than it needs from the programs beside it.
+# That share of the memory of this host, as a whole number of MiB.
 memory_share() {
-  awk -v percent="$1" '$1 == "MemTotal:" { printf "%dMiB", $2 * percent / 100 / 1024 }' /proc/meminfo
+  awk -v percent="$1" '$1 == "MemTotal:" { printf "%d", $2 * percent / 100 / 1024 }' /proc/meminfo
 }
 
 # store_env BUCKET REGION MEMORY_PERCENT
-# The part of a store's environment file that does not depend on the store.
+# The part of a store's environment file that does not depend on the store. A
+# Go program that comes near its GOMEMLIMIT collects garbage more often.
+# Without one it takes more memory than it needs from the programs beside it.
 store_env() {
   cat <<EOF
 QDB_OBS_STORES=$STORES_DIR
 QDB_OBS_BUCKET=$1
 QDB_OBS_REGION=$2
-GOMEMLIMIT=$(memory_share "$3")
+GOMEMLIMIT=$(memory_share "$3")MiB
 EOF
 }
 
@@ -107,6 +107,9 @@ configure_storage() {
   {
     store_env "$bucket" "$region" 20
     echo "QDB_OBS_LOGS_RETENTION=$((logs_days * 24))h"
+    # Half of what Loki gets. Loki does not know the unit MiB, and its MB is
+    # 1024 * 1024 bytes.
+    echo "QDB_OBS_REPLAY_CEILING=$(memory_share 10)MB"
   } >"$RUN/loki.env"
 
   echo "server-configure: metrics kept ${metrics_days}d, logs kept ${logs_days}d in the bucket $bucket"
