@@ -257,7 +257,8 @@ CloudFormation checks only the VPC and the zone of the subnet. Check the
 rest yourself, before the first deployment and before every change of the
 image, the instance type or the root volume size. A mistake there otherwise
 shows only after the old instance is gone. With `ServerAmiId` set, use that
-image as `image`:
+image as `image`. With another name in `ServerAmiParameterName`, use that name
+in the first command:
 
 ```
 image="$(aws ssm get-parameter --name /qdb/observability/server/ami-id \
@@ -277,6 +278,10 @@ first four addresses or its last one. The image must be `available`, its
 architecture must be one that the instance type supports, and its volume
 size must not be larger than `ServerRootVolumeSizeGb`. Note the previous
 image and parameters, so that you can go back to them.
+
+Every update reads the SSM parameter again. So let no build finish between this
+check and the update that starts the instance, or set `ServerAmiId` to the image
+that you checked.
 
 A template cannot calculate, so check the data volume by hand too, before the
 first deployment and before a change of its settings. `ServerDataVolumeIops` must
