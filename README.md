@@ -716,6 +716,11 @@ a server that asks for a bearer token, see
 supported. An `.alloy` file in `/etc/qdb-observability/alloy.d` is loaded next
 to the configuration of this component and can collect more.
 
+Most servers answer a wrong token with 401 or 403, and Alloy then drops the
+data of that push for good. When you change the token, let the server accept
+the old and the new one together until every node has read the new one, which
+takes up to 20 minutes.
+
 ### The monitoring user
 
 On a secured cluster the collector signs in as a QuasarDB user. That user
