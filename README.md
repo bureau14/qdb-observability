@@ -364,6 +364,17 @@ The value is a JSON object of texts in PEM form, with a line break written as
 }
 ```
 
+This makes the file from the PEM files, so that only you can read it. Leave the
+last name out when the CA is a public one:
+
+```
+rm -f tls.local.json
+(umask 077 && python3 -c 'import json, sys
+names = ("certificate", "private_key", "ca_certificate")
+print(json.dumps({n: open(f).read() for n, f in zip(names, sys.argv[1:])}))' \
+  certificate.pem private_key.pem ca_certificate.pem > tls.local.json)
+```
+
 The server hands `ca_certificate` on to every node. It refuses one that holds a
 private key, or anything else that is not a certificate.
 
@@ -481,8 +492,10 @@ aws secretsmanager put-resource-policy --secret-id <secret ARN> \
 ```
 
 Do this only when the secret has a value: until then Grafana or nginx waits.
-`aws secretsmanager delete-resource-policy` takes the denial away again. The
-push secret needs that before you give the server a certificate of another CA:
+`aws secretsmanager delete-resource-policy` takes the denial away again. A secret
+has one policy, which the first command replaces and the second removes as a
+whole. When it has statements of your own, keep them in what you put, and to take
+the denial away put the policy again without it. The push secret needs that before you give the server a certificate of another CA:
 the server has to write the CA there. Until it can, it keeps the old
 certificate, but only until the next boot.
 
