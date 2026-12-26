@@ -10,6 +10,11 @@
 #
 # Whoever reads the outputs can read that whole state. It holds no value of a
 # secret.
+#
+# This reads the workspace "default" of the server's root, whatever workspace
+# is selected here. For another one, set workspace = "<name>" beside backend.
+# The local backend then ignores path and also needs, in config,
+# workspace_dir = "${path.module}/../monitoring-server/terraform.tfstate.d".
 data "terraform_remote_state" "monitoring" {
   backend = "local"
 
