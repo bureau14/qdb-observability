@@ -391,8 +391,8 @@ not sign. The journal says why:
 sudo journalctl -b -u qdb-observability-tls -u nginx
 ```
 
-While a certificate is refused, the server also takes no new push token, so do
-not rotate the token then.
+While a certificate is refused, the server also takes no new push token.
+`rotate-push` then stops with the reason and changes nothing.
 
 The server keeps no certificate on its disk, so after a boot there is no old one.
 nginx then does not start while the certificate does not fit its key or
