@@ -354,6 +354,12 @@ aws ssm get-parameters-by-path --path /aws/service/ami-amazon-linux-latest \
   --query 'Parameters[].Name'
 ```
 
+Before you empty `ServerAmiId`, or enable the instance without it, set
+`ServerAmiParameterName` back to the parameter that `build.sh` writes,
+`/qdb/observability/server/ami-id` by default. Otherwise the next instance runs
+that other image, such as a plain Amazon Linux without Grafana, and the stack
+update can still succeed.
+
 #### As a nested stack
 
 A template of your own can contain the server as a nested stack:
