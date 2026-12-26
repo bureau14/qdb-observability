@@ -537,9 +537,9 @@ groups:
           description: >-
             Observed: {{ humanizePercentage $values.A.Value }} of the filesystem is free.
             First check: "Filesystem space available" on the Node dashboard shows how fast it fills up.
-            On the monitoring server, /var/lib/observability holds the Grafana database, the metrics of the last hours, and
+            On the monitoring server, /var/lib/observability holds the Grafana database, about the last day of metrics, and
             what is not in the bucket yet: look in the journals of mimir and loki for failed uploads, or enlarge the
-            volume. A shorter retention frees nothing there.
+            volume. A shorter retention frees little there.
         data:
           - refId: A
             datasourceUid: prometheus

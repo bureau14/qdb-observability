@@ -514,7 +514,7 @@ outlives the instance and holds:
   The datasources of this stack have none. It matters once somebody adds one that
   does.
 - **The newest metrics and logs**: what Mimir and Loki have not uploaded yet, and
-  the last hours of metrics for fast queries.
+  about the last day of metrics for fast queries.
 
 **The server is tied to this volume, and so to its availability zone.** The
 volume cannot be attached in another zone, and a server without it does not
@@ -554,14 +554,28 @@ second server with the bucket of the old one there, as in
 [Move to another zone](#move-to-another-zone), in the same zone if you like. It
 has an address, a CA and a push token of its own, so every node needs its values.
 
-**The size.** 20 GiB is far more than the test needed: with 65,778 series and
-12,000 log lines a minute, Mimir, Loki and Grafana together used less than half a
-GiB after two hours. The rest is room for three things that were not measured:
-more series, up to the limit of 300,000; the compaction of a whole day, for which
-Mimir fetches the blocks of that day to the volume; and what piles up while the
-bucket is out of reach. The retention does not count, because only the bucket
-grows with it. The alert "Disk space low" fires when less than 15% is free.
-Enlarge the volume then, see [Change a setting](#change-a-setting).
+**The size.** 20 GiB is a size to start with. It is far more than the test needed:
+with 65,778 series and 12,000 log lines a minute, Mimir, Loki and Grafana together
+used less than half a GiB after two hours. More was not measured. This is an
+estimate for 300,000 series, the limit of the server:
+
+- About 7 GB for the last day of metrics, which Mimir keeps on the volume. The
+  figure is scaled up from the test, where 26 minutes of metrics took 26 MB.
+- About 4.5 GB for the compaction of a whole day, for which Mimir fetches the
+  blocks of that day to the volume. This is a planning figure of
+  [Grafana](https://grafana.com/docs/mimir/latest/manage/run-production-environment/planning-capacity/).
+- Half as much again to spare, as Grafana advises.
+
+Together that is about 17 GB. So 20 GiB is just enough near the limit, and leaves
+little for what piles up while the bucket is out of reach. Take a larger volume
+there, such as 40 GiB, and a larger one still if you raise the limit.
+
+The retention counts little. Mimir keeps a small index of every block in the
+bucket on the volume: by Grafana's figures about 1 GiB for each year of retention
+at 300,000 series. A retention of several years needs a larger volume.
+
+The alert "Disk space low" fires when less than 15% is free. Enlarge the volume
+then, see [Change a setting](#change-a-setting).
 
 **An EBS volume cannot shrink.** The default was 50 GiB before the metrics and
 logs moved to the bucket. A deployment from that time that never set the size
