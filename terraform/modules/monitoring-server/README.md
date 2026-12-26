@@ -291,6 +291,25 @@ with `jsondecode` from the attribute `insecure_value` of the data source
 hide it in every plan. The README of the repository says
 [what to do with each value](../../../README.md#at-deployment).
 
+The module of your cluster can receive it in a variable with what a node needs:
+
+```hcl
+variable "ingest" {
+  description = "Where and how to push: the ingest output of the monitoring server."
+  type = object({
+    remote_write_url                = string
+    loki_push_url                   = string
+    ingest_client_security_group_id = string
+    push_secret_arn                 = string
+    push_policy_arn                 = string
+  })
+}
+```
+
+`server_address` and `security_group_id` are strings too. Add them to the type
+when your cluster uses them, for example `security_group_id` for rules of its
+own.
+
 Two examples hand the object to the test cluster of this repository, with
 nothing copied by hand:
 
