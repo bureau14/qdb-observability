@@ -798,8 +798,9 @@ missing or is neither certificates nor an empty text.
 Alloy sends the token as `Authorization: Bearer <token>` with every push of
 metrics and logs, and accepts only a server certificate that one of the
 certificates in `ca` vouches for. An empty `ca` stands for the public CAs that
-Debian trusts. When you set the two URLs yourself, use `https://` addresses:
-over `http://` the token travels in clear text.
+Debian trusts. When you set a push secret and the two URLs yourself, both URLs
+must start with `https://`. Any other address is refused and the node sends
+nothing, because over `http://` the token would travel in clear text.
 
 The policy allows `secretsmanager:GetSecretValue` on the current value of the
 secret, and `kms:Decrypt` when a customer managed KMS key encrypts it.
