@@ -23,6 +23,19 @@ data "aws_ssm_parameter" "server_ami_id" {
   count = var.instance_enabled && var.ami_id == "" ? 1 : 0
 
   name = var.ami_ssm_parameter_name
+
+  # A name that points at a secret by mistake must not bring its text into the
+  # state.
+  with_decryption = false
+
+  # The filter of the lookup below takes * and ? as wildcards. A value with one
+  # would find an image there, and fail only when the old instance is gone.
+  lifecycle {
+    postcondition {
+      condition     = self.type == "String" && can(regex("^ami-([0-9a-f]{8}|[0-9a-f]{17})$", self.insecure_value))
+      error_message = "The SSM parameter ${var.ami_ssm_parameter_name} must have the type String and hold the ID of one AMI, ami- followed by 8 or 17 hexadecimal digits."
+    }
+  }
 }
 
 # An image ID is no secret. The attribute "value" counts as one, and would hide
