@@ -89,8 +89,8 @@ connects from, such as that of your VPN. An empty list, a malformed range
 and a range that covers every address are refused. With a valid range that
 does not contain your address the build ends in an SSH timeout.
 
-Without the file, give the values as options. The script passes all its
-options on to `packer build`:
+Without the file, give the values as options. The script passes all options
+on to `packer build`, except the two of its own that are described below:
 
 ```
 ./build.sh -var vpc_id=vpc-xxxxxxxxxxxxxxxxx -var subnet_id=subnet-xxxxxxxxxxxxxxxxx \
@@ -101,7 +101,9 @@ The AWS credentials need the permissions that the Packer documentation
 lists for its
 [Amazon plugin](https://developer.hashicorp.com/packer/integrations/hashicorp/amazon),
 and `ssm:PutParameter` and `ssm:GetParameter` on the parameter
-`/qdb/observability/server/ami-id`.
+`/qdb/observability/server/ami-id`, or on the one that you name with
+`--parameter`. A build with `--no-parameter` needs neither of the two, so
+someone who may not change the image of the next deployment can still build.
 
 Every build takes the newest Debian 13 image and current Debian packages.
 Set `source_ami` to start from one certain Debian image instead.
