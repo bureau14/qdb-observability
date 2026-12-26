@@ -28,16 +28,19 @@ fail() {
   exit 1
 }
 
-# The commit of this checkout, with "-dirty" behind it when a file that goes
-# into the image was changed or added since. Packer uploads the whole of files/
-# and node/, so there a file that git ignores counts too, such as a key.
+# The commit of this checkout, with "-dirty" behind it when a file under the
+# directories that the image is built from differs from it.
 source_commit() {
   commit=$(git -C "$DIR" rev-parse HEAD) || return 1
-  changes=$(
-    git -C "$DIR" status --porcelain --untracked-files=all -- . ../common ../../node &&
-      git -C "$DIR" status --porcelain --untracked-files=all --ignored -- files ../../node
-  ) || return 1
+  changes=$(git -C "$DIR" status --porcelain --untracked-files=all -- . ../common ../../node) || return 1
   printf '%s%s\n' "$commit" "${changes:+-dirty}"
+}
+
+# Packer uploads the whole of files/ and node/, also what git ignores and a
+# plain "git status" does not show, such as a key.
+ignored_upload_files() {
+  git -C "$DIR" status --porcelain --untracked-files=all --ignored -- files ../../node |
+    sed -n 's/^!! //p'
 }
 
 # build_image COMMIT [PACKER BUILD OPTION...]
@@ -88,6 +91,9 @@ publish_image() {
 
 [ -n "$REGION" ] || fail "set AWS_REGION to the region to build in"
 commit=$(source_commit) || fail "cannot tell the commit; build from a git clone of the repository"
+ignored=$(ignored_upload_files) || fail "cannot list the files that git ignores"
+[ -z "$ignored" ] || fail "git ignores these files, but they would go into the image; delete or move them:
+$ignored"
 build_image "$commit" "$@"
 image=$(image_from_manifest) || fail "cannot read the image id from the manifest of Packer; the output of Packer above names the image"
 publish_image "$image"
