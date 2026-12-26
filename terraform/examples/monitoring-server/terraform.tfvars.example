@@ -38,7 +38,8 @@ subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
 # permissions_boundary_arn = "arn:aws:iam::111122223333:policy/example"
 
 # The rest shows the defaults. A second server needs a name of its own. Do not
-# change a name after the first apply.
+# change a name after the first apply. The data volume can grow later, but not
+# shrink: a deployment that has 50 has to keep 50.
 # name                         = "qdb-observability"
 # ami_ssm_parameter_name       = "/qdb/observability/server/ami-id"
 # instance_type                = "t4g.medium"
