@@ -629,11 +629,14 @@ CA of its own. The monitoring server of this repository does neither: it
 takes plain HTTP, and a token that a node sends is ignored. Leave
 `QDB_OBS_PUSH_SECRET_ID` out for it.
 
-The secret holds a JSON object with two texts, and any other form is refused:
+The secret holds a JSON object with two texts:
 
 ```json
 { "token": "<64 hexadecimal digits>", "ca": "<certificates in PEM form>" }
 ```
+
+A secret without a token of this form is refused, and so is one whose `ca` is
+missing or is neither certificates nor an empty text.
 
 Alloy sends the token as `Authorization: Bearer <token>` with every push of
 metrics and logs, and accepts only a server certificate that one of the
