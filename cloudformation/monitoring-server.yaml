@@ -728,6 +728,13 @@ Resources:
                 secretsmanager:VersionStage: AWSCURRENT
               "Null":
                 secretsmanager:VersionId: "true"
+          # Another policy of the role may allow all secrets.
+          - Sid: DenyServerSecrets
+            Effect: Deny
+            Action: secretsmanager:GetSecretValue
+            Resource:
+              - !Ref ServerAdminSecret
+              - !Ref ServerTlsSecret
           - !If
             - HasKmsKey
             - Sid: UseKeyOfPushSecret
