@@ -574,8 +574,10 @@ The retention counts little. Mimir keeps a small index of every block in the
 bucket on the volume: by Grafana's figures about 1 GiB for each year of retention
 at 300,000 series. A retention of several years needs a larger volume.
 
-The alert "Disk space low" fires when less than 15% is free. Enlarge the volume
-then, see [Change a setting](#change-a-setting).
+The alert "Disk space low" fires when less than 15% has been free for five
+minutes. Enlarge the volume then, see [Change a setting](#change-a-setting), and
+do not wait for the alert "Disk almost full", at 5%: Loki refuses new logs from
+90% use on, until space is free again.
 
 **An EBS volume cannot shrink.** The default was 50 GiB before the metrics and
 logs moved to the bucket. A deployment from that time that never set the size
@@ -807,8 +809,27 @@ What a change does depends on the setting:
   restarts.
 - **Data volume size, IOPS and throughput**: both tools change the volume in
   place, and neither restarts the instance. The filesystem takes new space
-  at the next start of the instance, or at once with
-  `systemctl restart qdb-observability-server` on it. A volume cannot shrink.
+  at the next start of the instance. To give it the space at once, wait until
+  this prints `optimizing` or `completed`, with the output `data_volume_id` or
+  `DataVolumeId` as the volume:
+
+  ```sh
+  aws ec2 describe-volumes-modifications --volume-ids vol-xxxxxxxxxxxxxxxxx \
+    --query 'VolumesModifications[].ModificationState' --output text
+  ```
+
+  Then grow the filesystem in a [shell](#get-a-shell) on the server. No service
+  stops, and `df` shows the new size:
+
+  ```sh
+  sudo xfs_growfs -d /var/lib/observability
+  df -h /var/lib/observability
+  ```
+
+  Do not restart `qdb-observability-server` for this. That restarts Mimir and Loki
+  too, and they cannot start while the bucket is out of reach. A volume cannot
+  shrink.
+
 - **Root volume size**: OpenTofu and Terraform enlarge it in place.
   CloudFormation replaces the instance, see "Replace the image". It cannot
   shrink.
