@@ -1,9 +1,9 @@
 #!/bin/sh
 # Turns /etc/qdb-observability/server.env into the runtime configuration of
-# Prometheus, Loki and Grafana. Runs at every boot, after the data volume is
+# Mimir, Loki and Grafana. Runs at every boot, after the data volume is
 # mounted, in three parts, each with a unit of its own:
 #
-#   server-configure storage    before Prometheus and Loki
+#   server-configure storage    before Mimir and Loki
 #   server-configure grafana    before Grafana
 #   server-configure password   before Grafana, which starts also when it fails
 #
@@ -99,11 +99,14 @@ configure_storage() {
   # Takes the space of a volume that was enlarged. Does nothing otherwise.
   xfs_growfs "$DATA" >/dev/null 2>&1 || warn "could not grow the filesystem on $DATA"
 
-  data_directory "$DATA/prometheus" prometheus
   data_directory "$DATA/grafana" grafana
+  store_directory mimir
   store_directory loki
 
-  sed "s|@METRICS_RETENTION@|${metrics_days}d|" "$SHARE/prometheus/prometheus.yml" >"$RUN/prometheus.yml"
+  {
+    store_env "$bucket" "$region" 40
+    echo "QDB_OBS_METRICS_RETENTION=${metrics_days}d"
+  } >"$RUN/mimir.env"
   {
     store_env "$bucket" "$region" 20
     echo "QDB_OBS_LOGS_RETENTION=$((logs_days * 24))h"
@@ -112,7 +115,7 @@ configure_storage() {
     echo "QDB_OBS_REPLAY_CEILING=$(memory_share 10)MB"
   } >"$RUN/loki.env"
 
-  echo "server-configure: metrics kept ${metrics_days}d, logs kept ${logs_days}d in the bucket $bucket"
+  echo "server-configure: metrics kept ${metrics_days}d and logs kept ${logs_days}d in the bucket $bucket"
 }
 
 # --- Grafana admin password ----------------------------------------------------

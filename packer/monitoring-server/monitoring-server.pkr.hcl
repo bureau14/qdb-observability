@@ -103,6 +103,12 @@ variable "grafana_version" {
   description = "Version of the grafana package."
 }
 
+variable "mimir_version" {
+  type        = string
+  default     = "3.2.7"
+  description = "Version of the mimir package. Read the release notes before a change: the server relies on the classic architecture and on the experimental setting block_ranges_period."
+}
+
 variable "loki_version" {
   type        = string
   default     = "3.7.11"
@@ -113,26 +119,6 @@ variable "alloy_version" {
   type        = string
   default     = "1.23.0"
   description = "Version of the alloy package, for the server's own metrics and logs."
-}
-
-variable "prometheus_version" {
-  type        = string
-  default     = "3.13.7"
-  description = "Version of Prometheus. 3.13 is a long-term support release."
-}
-
-variable "prometheus_sha256" {
-  type = map(string)
-  default = {
-    arm64 = "ae7a89897e666e98ccf7ebd92fad605a62d49123529d18ac1106fcdc326bbe92"
-    amd64 = "69b8fa6c5edd912da5f5ad1d8a89520c325cd859a0838b30bf98621e593dac89"
-  }
-  description = "SHA-256 of the Prometheus release archive per architecture. Changes together with prometheus_version."
-
-  validation {
-    condition     = alltrue([for a in ["arm64", "amd64"] : can(regex("^[0-9a-f]{64}$", var.prometheus_sha256[a]))])
-    error_message = "The map must hold a SHA-256 in lowercase hexadecimal for arm64 and for amd64."
-  }
 }
 
 ## Locals
@@ -248,10 +234,9 @@ build {
     environment_vars = [
       "DEB_ARCH=${var.architecture}",
       "GRAFANA_VERSION=${var.grafana_version}",
+      "MIMIR_VERSION=${var.mimir_version}",
       "LOKI_VERSION=${var.loki_version}",
       "ALLOY_VERSION=${var.alloy_version}",
-      "PROMETHEUS_VERSION=${var.prometheus_version}",
-      "PROMETHEUS_SHA256=${var.prometheus_sha256[var.architecture]}",
     ]
     scripts = [
       "${path.root}/../common/scripts/base.sh",

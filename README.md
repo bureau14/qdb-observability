@@ -1,8 +1,8 @@
 # qdb-observability
 
 A self-hosted observability stack for QuasarDB on AWS: one small instance
-next to a QuasarDB cluster that stores the cluster's logs in an S3 bucket and
-its metrics on a disk, shows both in Grafana and sends alerts to an SNS topic.
+next to a QuasarDB cluster that stores the cluster's metrics and logs in an S3
+bucket, shows both in Grafana and sends alerts to an SNS topic.
 
 This is a prototype. It runs on Debian 13 and has been tested with QuasarDB
 3.14.4 on arm64 (Graviton).
@@ -14,14 +14,14 @@ This is a prototype. It runs on Debian 13 and has been tested with QuasarDB
 +----------------------------------+           +---------------------------+
 | qdbd                             |           | nginx                     |
 |  ^ C API, this node only         |  metrics  |   :8443 pushes            |
-| qdb-stats-collector :9471        |  and logs |     -> Prometheus, Loki   |
+| qdb-stats-collector :9471        |  and logs |     -> Mimir, Loki        |
 |  ^ scrape                        | --------> |                           |
 | Grafana Alloy                    |   https,  |   :443 people             |
 |   host metrics, log files,       |   token   |     -> Grafana            |
 |   qdb_rest /metrics              |           |        dashboards, alerts |
 +----------------------------------+           +-----+-------------+-------+
-                                                     | logs        | alerts
-                                                     v             v
+                                                     | metrics,    | alerts
+                                                     v logs        v
                                                  S3 bucket     SNS topic
 ```
 
@@ -57,8 +57,8 @@ nodes what they need through a secret.
 - An existing VPC with a private subnet. What the subnet has to reach
   differs:
   - The image build downloads packages from the Debian mirrors,
-    `apt.grafana.com`, `github.com` and `s3.amazonaws.com`, so it needs a
-    route to the internet, for example a NAT gateway.
+    `apt.grafana.com` and `s3.amazonaws.com`, so it needs a route to the
+    internet, for example a NAT gateway.
   - The running server downloads nothing. It calls S3, Secrets Manager and
     Systems Manager, and SNS when an alert topic is set. A route to the
     internet or VPC endpoints for these services will do.
@@ -99,9 +99,10 @@ The build takes about 20 minutes, most of it the snapshot. The image is
 named `QuasarDB-Monitoring-Server-<YYYYMMDDhhmmss>`; its id is printed at
 the end and written to `packer-manifest.json`.
 
-The image holds Grafana, Prometheus (the long-term support release), Loki
-and Grafana Alloy at the versions set in `monitoring-server.pkr.hcl`, and the
-nginx of Debian, together with the datasources, dashboards and alert rules under `files/`.
+The image holds Grafana, Mimir for the metrics, Loki for the logs and Grafana
+Alloy at the versions set in `monitoring-server.pkr.hcl`, and the nginx of
+Debian, together with the datasources, dashboards and alert rules under
+`files/`.
 `-var architecture=amd64` builds for x86. Only arm64 has been tested.
 
 ## Deploy the server
@@ -217,7 +218,7 @@ The AWS CLI reads a parameter list as JSON only, hence the conversion with
 | `private_ip`                    | `ServerPrivateIp`                 | chosen       | Fixed address of the server                                                         |
 | `dns_name`                      | `ServerDnsName`                   | none         | Name to use in place of the address, see below                                      |
 | `root_volume_size_gb`           | `ServerRootVolumeSizeGb`          | 16           |                                                                                     |
-| `data_volume_size_gb`           | `ServerDataVolumeSizeGb`          | 50           | Holds the metrics, Grafana's database and the newest logs                           |
+| `data_volume_size_gb`           | `ServerDataVolumeSizeGb`          | 50           | Holds Grafana's database and the newest metrics and logs                            |
 | `data_volume_iops`              | `ServerDataVolumeIops`            | 3000         | From 3000 to 80000, at most 500 per GiB                                             |
 | `data_volume_throughput_mibps`  | `ServerDataVolumeThroughputMibps` | 125          | From 125 to 2000, at most 0.25 per IOPS                                             |
 | `bucket_name`                   | `ServerBucketName`                | created      | Existing bucket to use, see [The bucket](#the-bucket)                               |
@@ -252,9 +253,18 @@ The server listens on two ports, both with TLS:
 | 8443 | Nodes: `/api/v1/push` for metrics and `/loki/api/v1/push` for logs | The token of the push secret |
 
 A node with the token can push and nothing else: it cannot read what is
-stored, and reaches no other part of Prometheus or Loki. A push without a
+stored, and reaches no other part of Mimir or Loki. A push without a
 valid token is answered with status 503. That stands for "refused" here and
 is on purpose, see [Transport](#transport-nodes-push).
+
+Everything behind nginx listens on the loopback interface of the server only:
+
+| Port       | Service                                      |
+| ---------- | -------------------------------------------- |
+| 3000       | Grafana                                      |
+| 9009, 9095 | Mimir, which stores the metrics (HTTP, gRPC) |
+| 3100, 9096 | Loki, which stores the logs (HTTP, gRPC)     |
+| 12345      | Alloy, which collects from the server itself |
 
 With `dns_name` people and nodes use a name in place of the address. It is in
 every URL and in the certificate. The record in your DNS is yours to make,
@@ -281,22 +291,22 @@ the resources can read the tags, so never put a secret in one.
 
 Both have the same outputs:
 
-| OpenTofu or Terraform             | CloudFormation                | Meaning                                                       |
-| --------------------------------- | ----------------------------- | ------------------------------------------------------------- |
-| `instance_id`                     | `InstanceId`                  | The instance, for Session Manager                             |
-| `private_ip`                      | `PrivateIp`                   | The address of the server                                     |
-| `grafana_url`                     | `GrafanaUrl`                  | Where Grafana answers                                         |
-| `remote_write_url`                | `RemoteWriteUrl`              | Where nodes push metrics                                      |
-| `loki_push_url`                   | `LokiPushUrl`                 | Where nodes push logs                                         |
-| `security_group_id`               | `SecurityGroupId`             | The group of the server                                       |
-| `ingest_client_security_group_id` | `IngestClientSecurityGroupId` | The group whose members reach the push port                   |
-| `admin_secret_arn`                | `AdminSecretArn`              | The secret with the Grafana admin password                    |
-| `tls_secret_arn`                  | `TlsSecretArn`                | The secret with the server's own CA, or with your certificate |
-| `push_secret_arn`                 | `PushSecretArn`               | The secret with the push token and the CA certificate         |
-| `push_policy_arn`                 | `PushPolicyArn`               | The policy that lets a node read that secret                  |
-| `data_volume_id`                  | `DataVolumeId`                | The volume with the metrics and Grafana's database            |
-| `bucket_name`                     | `BucketName`                  | The bucket, created or your own                               |
-| `iam_role_name`                   | `IamRoleName`                 | The role of the instance                                      |
+| OpenTofu or Terraform             | CloudFormation                | Meaning                                                            |
+| --------------------------------- | ----------------------------- | ------------------------------------------------------------------ |
+| `instance_id`                     | `InstanceId`                  | The instance, for Session Manager                                  |
+| `private_ip`                      | `PrivateIp`                   | The address of the server                                          |
+| `grafana_url`                     | `GrafanaUrl`                  | Where Grafana answers                                              |
+| `remote_write_url`                | `RemoteWriteUrl`              | Where nodes push metrics                                           |
+| `loki_push_url`                   | `LokiPushUrl`                 | Where nodes push logs                                              |
+| `security_group_id`               | `SecurityGroupId`             | The group of the server                                            |
+| `ingest_client_security_group_id` | `IngestClientSecurityGroupId` | The group whose members reach the push port                        |
+| `admin_secret_arn`                | `AdminSecretArn`              | The secret with the Grafana admin password                         |
+| `tls_secret_arn`                  | `TlsSecretArn`                | The secret with the server's own CA, or with your certificate      |
+| `push_secret_arn`                 | `PushSecretArn`               | The secret with the push token and the CA certificate              |
+| `push_policy_arn`                 | `PushPolicyArn`               | The policy that lets a node read that secret                       |
+| `data_volume_id`                  | `DataVolumeId`                | The volume with Grafana's database and the newest metrics and logs |
+| `bucket_name`                     | `BucketName`                  | The bucket, created or your own                                    |
+| `iam_role_name`                   | `IamRoleName`                 | The role of the instance                                           |
 
 Read one with `tofu output -raw <name>`, or with
 
@@ -310,14 +320,23 @@ disabled.
 
 ### The bucket
 
-Loki keeps the logs in an S3 bucket, below `loki/`. **The metrics are not in it
-yet**: Prometheus keeps them on the data volume. The prefix `mimir/` is set
-aside for them and stays empty.
+The metrics and the logs are in one S3 bucket: Mimir keeps the metrics below
+`mimir/`, Loki the logs below `loki/`.
 
-The logs of the last hour or so are on the data volume only. Loki uploads them
-when they are an hour old, or earlier when a source is quiet for 15 minutes,
-and uploads the rest when the server stops as planned. So the bucket alone is
-enough for a new server to show the logs again.
+The metrics and logs of the last hour or so are on the data volume only. Mimir
+uploads the metrics in blocks of one hour, about half an hour after each block
+is complete. Loki uploads logs when they are an hour old, or earlier when a
+source is quiet for 15 minutes. Both upload the rest when the server stops as
+planned. So the bucket alone is enough for a new server to show the metrics and
+logs again. On an empty data volume the newest metrics can take a minute or two
+to appear. Nothing says so meanwhile.
+
+`metrics_retention_days` and `logs_retention_days` say how long the bucket keeps
+them. The server deletes what is older by itself, but not at once. Metrics go half
+a day to a day and a half after their retention ends, because Mimir deletes whole
+blocks of up to a day and waits half a day before it does. Logs go a few hours
+after theirs. There is no other limit: the bucket has room for everything, and
+costs grow with what it holds.
 
 Without `bucket_name` the deployment creates the bucket. It is encrypted, with
 your key when `kms_key_arn` is set, admits no public access and no plain HTTP,
@@ -367,15 +386,110 @@ Give the VPC a gateway endpoint for S3 and add it to the route table of the
 subnet. It costs nothing, and the traffic to the bucket then does not go
 through the NAT gateway, which charges for every gigabyte.
 
-While the server cannot reach the bucket:
+#### When the bucket is out of reach
 
-- A running Loki goes on taking logs and keeps them on the data volume until it
-  can upload them. A query for older logs can fail.
-- A Loki that starts gives up and exits. systemd starts it again and again, and
-  the nodes hold their logs back until it runs. The metrics go on.
-- A stop of the server takes up to five minutes, because Loki goes on trying to
-  upload. What it could not upload stays on the data volume, and the next start
-  reads it.
+A server that runs goes on, for a while:
+
+- Mimir and Loki go on taking metrics and logs, and keep them on the data volume
+  until they can upload them. After about a quarter of an hour the alert "Object
+  storage fails" fires. Watch the free space of the volume and the free memory
+  of the server from then on. How long the server lasts depends on the load.
+- Loki also keeps in memory what it cannot upload, so the memory can run out
+  before the volume is full. A Loki that dies then comes back only when the
+  bucket answers.
+- Loki refuses new logs at 90% use of the volume. While Loki refuses logs or is
+  down, the nodes hold theirs back.
+- **When the volume is lost during the outage, everything since the outage began
+  is lost**, and what was not uploaded before it.
+- Queries for metrics work when they reach back no further than the end of the
+  last block in the bucket, which is half an hour to an hour and a half before
+  the outage. An older query also asks the bucket and can fail, even for metrics
+  that the data volume has. The dashboards open on the last hour, so at first
+  they can fail too. Queries for the newest logs work, and queries for older logs
+  can fail. After 24 hours without the bucket every query for metrics fails, also
+  one for recent data, because Mimir no longer trusts its copy of the list of
+  blocks. The metrics still arrive.
+- Six alert rules look back further than that last block, and so need the bucket
+  at once. "QuasarDB node down", "Host not reporting", "QuasarDB
+  REST API down", "Filesystem became read-only" and "Monitoring service down"
+  look back a day, and "Disk fills up within a day" six hours. They go into the
+  state Error, and Grafana sends an alert that says so. **A node that fails in
+  that time is not named.** The other rules go on for the 24 hours, also "Disk
+  space low" and "Disk almost full", which watch the data volume.
+
+A server that starts cannot do without the bucket. Mimir and Loki give up and
+exit, and systemd starts them again until the bucket answers. Mimir tries for a
+few minutes each time, and Grafana starts only after the first try. The nodes
+hold their metrics and logs back until the stores run, see
+[Change a setting](#change-a-setting) for how long they can. When the server was
+away for more than 24 hours, queries for metrics can fail for a minute or two
+more, until Mimir has written a new list of blocks.
+
+A stop takes up to five minutes, because Loki goes on trying to upload. What
+could not be uploaded stays on the data volume, and the next start reads it.
+
+#### Check that everything is in the bucket
+
+A planned stop uploads everything, and what it does not get done stays on the
+data volume for the next start. Nobody has to check that, unless **the data
+volume is to be given up**: before a removal that keeps the bucket, or a move to
+a server in another zone that takes the bucket over. The same holds before
+**the server gets another bucket**, see [Change a setting](#change-a-setting).
+AWS does not wait long for an instance that shuts down, so stop the services
+yourself first, in a [shell](#get-a-shell) on the server:
+
+1. Both stores must be running, because only a store that runs uploads at its
+   stop. This prints `ready` twice:
+
+   ```sh
+   curl http://127.0.0.1:9009/ready
+   curl http://127.0.0.1:3100/ready
+   ```
+
+   Loki counts 15 seconds from the first time that it is asked, and until then
+   answers `Ingester not ready: waiting for 15s after being ready`: ask it once
+   more after that time. When a store does not answer at all, run
+   `sudo systemctl start mimir loki` and wait until both print `ready`. The
+   steps below do not notice a store that never ran.
+
+2. Stop nginx, so that the nodes hold back what they have, then Grafana, then
+   the stores. The second command returns when the uploads are done:
+
+   ```sh
+   sudo systemctl stop nginx grafana-server
+   sudo systemctl stop mimir loki
+   ```
+
+3. Both must have ended well. This prints `Result=success` twice:
+
+   ```sh
+   systemctl show -p Result mimir loki
+   ```
+
+4. Mimir keeps a list of the blocks that it uploaded. This prints the blocks on
+   the volume that are not on it, and should print nothing:
+
+   ```sh
+   sudo sh -c 'cd /var/lib/observability/stores/mimir/tsdb/anonymous || exit
+     for b in */meta.json; do
+       grep -qF "${b%/meta.json}" mimir.shipper.json || echo "not uploaded: $b"
+     done'
+   ```
+
+5. The journal names the errors of the stop. This should print nothing either.
+   Choose the time so that it covers the stop and not much more:
+
+   ```sh
+   sudo journalctl -u mimir -u loki --since '10 minutes ago' | grep -E \
+     'shipper failed|compaction for user has failed|failed to flush|failed to upload|failed to stop head manager'
+   ```
+
+When something is missing, start the stores again, wait until the bucket can be
+reached, and repeat the steps. This also puts the server back to work:
+
+```sh
+sudo systemctl start mimir loki grafana-server nginx
+```
 
 ### Trust the certificate of the server
 
@@ -500,13 +614,19 @@ sudo journalctl -b -u 'qdb-observability-*'
 
 Two causes are likely. Without a route to Secrets Manager, nginx waits for its
 certificate and Grafana for its password, so no port answers. Both say so in
-the journal, and Prometheus runs. Without a data volume within ten
-minutes of the start, Grafana, Prometheus and Loki do not run, nginx answers
+the journal, and Mimir and Loki run. Without a data volume within ten
+minutes of the start, Grafana, Mimir and Loki do not run, nginx answers
 with status 502, and the instance needs a restart once the volume is attached.
 
-When Grafana answers but shows no logs, Loki may not reach its bucket, or may
-not be allowed to use it. It then stops and starts again and again, and
-`sudo journalctl -b -u loki` names the error of S3.
+A third cause only delays Grafana. It starts after the first try of Mimir, which
+gives up after about five minutes when the subnet has no route to S3. Until then
+nginx answers with status 502 and no unit is failed. The command below shows
+that too.
+
+When Grafana answers but shows no metrics and no logs, Mimir and Loki may not
+reach their bucket, or may not be allowed to use it. They then stop and start
+again and again, and `sudo journalctl -b -u mimir -u loki` names the error of
+S3.
 
 When Session Manager cannot reach the instance either, look at the route from
 the subnet to the AWS APIs first.
@@ -549,8 +669,8 @@ Later, when the secret cannot be read within a minute, Grafana starts with
 the password it has. nginx has no such way out: at every boot it needs the TLS
 secret and the push secret, and until they can be read nobody reaches Grafana
 and no node can push.
-Prometheus and Loki never wait for a secret, but Loki needs the bucket, see
-[The bucket](#the-bucket).
+Mimir and Loki never wait for a secret, but they need the bucket, see
+[When the bucket is out of reach](#when-the-bucket-is-out-of-reach).
 
 The instance role can read the current value of the secret, not an earlier
 one, and can write a new value. Only the first boot writes. The permission
@@ -674,7 +794,7 @@ OpenTofu and Terraform replace the instance in one `apply` with the new
 
 Update the module or template together with the image, to the same version. An
 image that misses a setting of its deployment says so in the journal of
-`qdb-observability-server`, and neither Prometheus, Loki nor Grafana starts.
+`qdb-observability-server`, and neither Mimir, Loki nor Grafana starts.
 
 CloudFormation starts a replacement before it removes the old instance,
 which cannot work while the old one holds the address and the volume. It
@@ -690,8 +810,9 @@ server off:
    node component ready.
 2. Update the server with the new module or template and the new image at the
    same time: one `apply`, or both updates of CloudFormation with the new
-   template. The data, the address and the admin password stay. Grafana is at
-   the output `grafana_url` from now on.
+   template. The address, Grafana's database and the admin password stay. The
+   metrics and logs do not, see below. Grafana is at the output
+   `grafana_url` from now on.
 3. Update every node right after that: the new node component, and the policy
    and the settings of [At deployment](#at-deployment). Until then it sends
    nothing, and the metrics that it holds back are lost when its Alloy
@@ -706,18 +827,18 @@ server will reach the bucket. Otherwise it takes in nothing that belongs there:
   `s3:AbortMultipartUpload` on its objects. With `kms_key_arn` it must also
   allow `kms:Decrypt` and `kms:GenerateDataKey` through S3.
 
-**From a version that kept the logs on the data volume**, the logs from before
-are not copied to the bucket, and Grafana no longer shows them. The metrics
-stay. The old logs still take their space on the volume. Once you are sure that
-you will not go back to the old image, delete them in a [shell](#get-a-shell) on
-the server:
+**From a version that kept the metrics or the logs on the data volume**, those
+from before are not copied to the bucket, and Grafana no longer shows them. The
+users, dashboards and silences in Grafana stay. The old metrics and logs still
+take their space on the volume. Once you are sure that you will not go back to
+the old image, delete them in a [shell](#get-a-shell) on the server:
 
 ```
-sudo rm -rf /var/lib/observability/loki
+sudo rm -rf /var/lib/observability/prometheus /var/lib/observability/loki
 ```
 
-Take care to name this directory exactly. Loki now keeps its files in
-`/var/lib/observability/stores/loki`, which must stay.
+Take care to name these two directories exactly. Mimir and Loki now keep their
+files in `/var/lib/observability/stores`, which must stay.
 
 A newer image may number its system users differently. The server hands
 the directories on the data volume to the right users when it starts.
@@ -731,11 +852,20 @@ stack is rolled back. Do not count on a snapshot from it.
 
 Deploy a second server under another name in the new zone instead, attach
 its ingest clients group to the nodes and its push policy to their roles, and
-give them its `QDB_OBS_SERVER` and `QDB_OBS_PUSH_SECRET_ID`. Keep the old server until nobody needs its data any more, then remove
-it. There is no ready procedure that carries the old metrics over. The logs are
-in the bucket: a new server that is deployed with the old one's `bucket_name`
-shows them, but only after the old server has stopped for good, because two
-servers must never share a bucket.
+give them its `QDB_OBS_SERVER` and `QDB_OBS_PUSH_SECRET_ID`. Keep the old server
+until nobody needs its data any more, then remove it.
+
+The new server can also take over the metrics and logs: deploy it with the old
+one's `bucket_name`. Two servers must never share a bucket, so stop the old one
+for good before, as shown in
+[Check that everything is in the bucket](#check-that-everything-is-in-the-bucket),
+and set its `instance_enabled` to `false`. What only Grafana's database holds,
+such as users, stays behind.
+
+A bucket that the old deployment created still belongs to it. **Never empty that
+bucket when you remove the old deployment**, and follow "To keep a bucket that
+the deployment created" in [Remove](#remove). The usual removal would delete the
+data or the settings of the bucket that the new server uses.
 
 ### Get a shell
 
@@ -1011,10 +1141,12 @@ refuses plain HTTP. If you decide to keep it after all, set them again. The
 block on public access stays, when the last `apply` was with this version of the
 module. With CloudFormation the bucket still has all of them.
 
-**To keep a bucket that the deployment created**, leave out step 3. With
-OpenTofu or Terraform, take the bucket and its settings out of the state before
-step 4, and go on to the `destroy` directly, because an `apply` would create a
-new bucket. In the example root:
+**To keep a bucket that the deployment created**, leave out step 3. Before
+step 2,
+[check that everything is in the bucket](#check-that-everything-is-in-the-bucket).
+With OpenTofu or Terraform, take the bucket and its settings out of the state
+before step 4, and go on to the `destroy` directly, because an `apply` would
+create a new bucket. In the example root:
 
 ```
 tofu state rm \
@@ -1345,12 +1477,19 @@ The alert rules are in
 | Host metrics incomplete                      | The CPU, disk, filesystem or memory metrics of a host cannot be read     | 5 minutes     |
 | Errors in the QuasarDB log                   | `qdbd` logged a line of level error or above in the last 15 minutes      | at once       |
 | Errors in the RocksDB log                    | The same for the RocksDB log                                             | at once       |
-| Monitoring service down                      | Prometheus, Loki or Grafana had no good scrape within 2 minutes          | 2 minutes     |
+| Monitoring service down                      | Mimir, Loki or Grafana had no good scrape within 2 minutes               | 2 minutes     |
+| Server certificate needs attention           | The server cannot apply it, or warned about it within the last hour      | 5 minutes     |
 | Alert rules are not evaluated                | Evaluations failed or were skipped in the last 5 minutes                 | 10 minutes    |
 | Alert notifications fail                     | A notification failed in the last 15 minutes                             | at once       |
 | Loki does not accept logs                    | Loki answered pushes with a 5xx status in the last 5 minutes             | 5 minutes     |
-| Metrics are lost on the way to the server    | Alloy lost samples in the last 5 minutes                                 | 5 minutes     |
-| Logs are lost on the way to the server       | Alloy dropped log lines in the last 5 minutes                            | 5 minutes     |
+| Loki does not delete old logs                | Loki did not apply the retention of the logs in the last 6 hours         | 5 minutes     |
+| Object storage fails                         | Requests of Mimir or Loki to the bucket failed in the last 10 minutes    | 15 minutes    |
+| Index of the metrics in the bucket is old    | Mimir has not renewed its list of the blocks in the bucket for 3 hours   | 5 minutes     |
+| Metrics are not uploaded                     | A block waits for more than an hour, or Mimir could not write one        | 15 minutes    |
+| Metrics in the bucket are not compacted      | Mimir has had no good compaction run for 3 hours                         | 5 minutes     |
+| Metrics series nearly exhausted              | The server holds more than 80% of the series that it accepts             | 5 minutes     |
+| Metrics are lost on the way to the server    | Alloy lost samples in the last 5 minutes                                 | at once       |
+| Logs are lost on the way to the server       | Alloy dropped log lines in the last 5 minutes                            | at once       |
 | Alloy component unhealthy                    | A part of Alloy is unhealthy or has exited                               | 10 minutes    |
 
 Grafana evaluates the first four rules every 30 seconds and the others every
@@ -1527,30 +1666,50 @@ command_id="$(aws ssm send-command --document-name AWS-RunShellScript \
   --query Command.CommandId --output text)"
 aws ssm wait command-executed --command-id "$command_id" --instance-id "$node"
 aws ssm get-command-invocation --command-id "$command_id" --instance-id "$node" \
-  --query '[StandardOutputContent, StandardErrorContent]' --output text
+  --query '[Status, ResponseCode, StandardOutputContent, StandardErrorContent]' \
+  --output text
 ```
+
+This needs a node that Systems Manager manages. `install.sh` does not set that
+up. On any other node, copy the file there and run
+`sudo python3 check_ingestion.py`.
 
 It prints one line for each check and has the same exit status as the other
 two: 0, 1 or 2. Run Command calls the last two `Failed`, and `wait` then ends
-with an error; the last command shows why. Each run leaves about twenty
-refused requests in the journal of nginx on the server, some of them with
-`may_push=0`.
+with an error; the last command shows why. It prints the state of the command
+and the exit status first. A run without the line `N of M checks passed`
+checked nothing, also when its state is `Success`.
 
-A node reaches only port 8443, because the security group of the server admits
-it to nothing else. What the server itself would answer on the other ports is
-checked with `--all-ports`: Grafana's port must serve no plain HTTP, and the
-ports of Grafana, Prometheus, Loki and Alloy must refuse a connection. For
-the time of that check, both sides must allow every TCP port. A group of the node
-itself must let it out to them; the group of the test fixture does. And the group
-of the server must admit the node:
+Each run leaves about twenty refused requests in the journal of nginx on the
+server, some of them with `may_push=0`. The server sends these lines to Loki,
+where they count as warnings of the monitoring server.
+
+With the default settings a node reaches only port 8443, because the security
+group of the server admits it to nothing else. When one of the `ui_ingress`
+settings covers the node, it also reaches the sign-in of Grafana on port 443.
+The run above looks at port 8443 only. What the server itself would answer on
+the other ports is checked with `--all-ports`: Grafana's port must serve no
+plain HTTP, and the ports of Grafana, Mimir, Loki and Alloy must refuse a
+connection. For the time of that check, both sides must allow these ports. A
+group of the node itself must let it out to them; the group of the test fixture
+does. And the group of the server must admit the node:
 
 ```
-rule=(--group-id <security_group_id> --protocol tcp --port 0-65535 \
-  --cidr <address of the node>/32)
-aws ec2 authorize-security-group-ingress "${rule[@]}"
+ports=(443 3000 3100 7946 9009 9090 9095 9096 12345)
+rule=(--group-id <security_group_id> --protocol tcp \
+  --cidr <private address of the node>/32)
+for port in "${ports[@]}"; do
+  aws ec2 authorize-security-group-ingress "${rule[@]}" --port "$port"
+done
 # Run the check as above, with "python3 - --all-ports" in the command.
-aws ec2 revoke-security-group-ingress "${rule[@]}"
+for port in "${ports[@]}"; do
+  aws ec2 revoke-security-group-ingress "${rule[@]}" --port "$port"
+done
 ```
+
+Take the rules away also when the check failed. When the first loop says that
+the rule for a port already exists, it was there before: leave that port out
+of the second loop.
 
 ## Test fixtures
 
@@ -1789,12 +1948,60 @@ The limits of the parsing:
   in it, is split.
 - An entry is cut off at 250 KiB, because Loki refuses more than 256 KB.
 
+### Metrics storage: Mimir on S3
+
+The bucket makes the metrics independent of the server and of its availability
+zone, and its size needs no planning. Prometheus itself cannot store in S3.
+Mimir takes the same remote write, answers the same queries and is one more
+process of the same kind as Loki: nothing changes for the nodes, the dashboards
+and the alert rules, and Grafana still calls the datasource "Prometheus".
+
+**The accepted risk.** All parts of Mimir run in one process, in what Mimir calls
+the classic architecture. Its documentation recommends a single process for
+getting started and for development, and not for large deployments, and says that
+the classic architecture will be deprecated in a later release, without a date.
+The new architecture needs a Kafka-compatible broker, which is out of proportion
+for one small server. This stack stays with classic Mimir because it is
+supported in 3.2.7, one process can hold the metrics of a cluster, and every
+upgrade is a new image that somebody builds on purpose. Before a new version of
+Mimir, read its release notes for two things: the classic architecture, and the
+setting `block_ranges_period`.
+
+That setting makes Mimir cut blocks of one hour in place of two. Mimir calls it
+experimental. It halves what is lost with the data volume. The write-ahead log,
+the blocks of the last hours and the working files of Mimir are in
+`/var/lib/observability/stores/mimir` on that volume, so this is what a lost
+server costs:
+
+| Event                                       | Metrics that are lost                      |
+| ------------------------------------------- | ------------------------------------------ |
+| Planned stop or replacement                 | None                                       |
+| The instance is lost, the data volume stays | The last seconds that were not on disk yet |
+| The data volume is lost too                 | Up to about an hour and a half             |
+
+These follow from the settings and the source code of Mimir 3.2.7, and have not
+been measured on AWS. The last row is the time that a block has to span before
+it is cut (one and a half hours), and a few minutes until it is uploaded.
+
+Run in a lab with Mimir 3.2.7 and a stand-in for S3: a stop uploaded all blocks,
+and after a start on an empty disk the metrics could be queried again, once only
+after a minute. Metrics that were pushed while the bucket was away survived the
+end of the process on the local disk.
+
+By default Mimir asks the bucket only for metrics older than twelve hours, and
+hides new blocks from queries for ten. A server that starts on an empty volume
+would show nothing for hours, so both are off here. The price is that queries
+depend on the bucket sooner, see
+[When the bucket is out of reach](#when-the-bucket-is-out-of-reach).
+
+Mimir gets 40 percent of the memory of the instance as a soft limit.
+
 ### Log storage: Loki on S3
 
-The bucket makes the logs independent of the server and of its availability
-zone, and its size needs no planning. Loki uses the storage client that Loki 4
-makes the default. It keeps everything below a prefix, so that logs and metrics
-can share a bucket, which the older client offers only as an experiment.
+The bucket makes the logs independent of the server too. Loki uses the storage
+client that Loki 4 makes the default. It keeps everything below a prefix, so
+that logs and metrics can share a bucket, which the older client offers only as
+an experiment.
 
 The write-ahead log, the index that is being built and the working files of
 Loki are in `/var/lib/observability/stores/loki` on the data volume. That
@@ -1841,10 +2048,6 @@ replaced node appears by itself. One security group covers the network: the
 server deployment creates an "ingest clients" group, and whatever carries it
 reaches the push port.
 
-Prometheus documents its remote-write receiver as meant for specific
-low-volume uses, not as a replacement for scraping. This stack relies on it
-for one cluster and one small server.
-
 What is lost when something stops:
 
 | Event                                | Metrics                                                                                                                                       | Logs                                                                                        |
@@ -1869,11 +2072,11 @@ day.
 A node reports only itself: live, with `qdbd` stopped on one of two nodes,
 that node reported `qdb_up 0` and the other kept every sample.
 
-nginx stands between the nodes and the stores, because Prometheus and Loki
+nginx stands between the nodes and the stores, because Mimir and Loki
 have no authentication and serve queries and operational endpoints on the port
 that takes the pushes. It lets two paths through, only as a `POST` and only
 with the token, and sends a fixed path on and never the one that the client
-wrote. Grafana, Prometheus and Loki listen on the loopback interface.
+wrote. Grafana, Mimir and Loki listen on the loopback interface.
 
 A refused push is answered with 503 and not with 401. Alloy drops a batch for
 good on a 401 and keeps it on a 503. Run in a lab with Alloy 1.23.0: during 40
@@ -1890,36 +2093,41 @@ server then still records itself when nginx or its certificate is broken.
 ### Limits of the server
 
 All nodes share one token. Whoever has it, and reaches the push port, can push
-under the name of another node, can fill the disk with metrics and can grow the
-bucket with logs. It can read and delete nothing.
+under the name of another node, can grow the bucket, and can use up the series
+that the server holds, so that new ones of the nodes are refused. It can read and
+delete nothing.
 
-Loki and Grafana, with every plugin that somebody installs in it, run with
+Mimir, Loki and Grafana, with every plugin that somebody installs in it, run with
 access to the instance role. A flaw in one of them can give away the admin
 password and the key of the CA, can put another CA and token into the push
-secret, which every node takes within 20 minutes, and can delete all logs in the
-bucket. Two things reduce that. "Sign in to Grafana" shows how to deny the role
-to write the secrets once they are filled. And a bucket of your own can have
-versioning, so that what is deleted can be brought back for as long as your rule
-for old versions keeps it.
+secret, which every node takes within 20 minutes, and can delete all metrics and
+logs in the bucket. Two things reduce that. "Sign in to Grafana" shows how to
+deny the role to write the secrets once they are filled. And a bucket of your own
+can have versioning, so that what is deleted can be brought back for as long as
+your rule for old versions keeps it.
 
-Prometheus is made to scrape, and its documentation advises against its
-remote-write receiver as a general way to collect metrics. Here the
-receiver takes the metrics of one cluster's nodes, which is a low volume.
-Do not use this server for much more than that.
+What arrives late, is too much or breaks a limit is lost in these cases, also when
+the node still has it:
 
-What arrives late or is too large is lost in these cases, also when the
-node still has it:
+| Limit                                                              | Set in                  |
+| ------------------------------------------------------------------ | ----------------------- |
+| A sample more than three hours older than the newest one           | `/etc/mimir/config.yml` |
+| A sample of a new series while the server holds 300,000 series     | `/etc/mimir/config.yml` |
+| A sample more than ten minutes ahead of the clock of the server    | Default of Mimir        |
+| A series with over 30 labels, or a label value over 2,048 bytes    | Default of Mimir        |
+| A log line older than seven days                                   | `/etc/loki/config.yml`  |
+| A log line over 30 minutes older than the newest one of its stream | `/etc/loki/config.yml`  |
+| The part of a log line above 256 KB, which is cut off and marked   | `/etc/loki/config.yml`  |
 
-| Limit                                                              | Set in           |
-| ------------------------------------------------------------------ | ---------------- |
-| A sample more than three hours older than the newest one           | `prometheus.yml` |
-| A log line older than seven days                                   | `config.yml`     |
-| A log line over 30 minutes older than the newest one of its stream | `config.yml`     |
-| The part of a log line above 256 KB, which is cut off and marked   | `config.yml`     |
-
-Prometheus deletes its oldest metrics before their retention ends when it
-fills half of the data volume. Loki limits its logs by age only: the bucket has
-room for all of them, and what they cost grows with them.
+The alert "Metrics are lost on the way to the server" fires for the first four,
+also when it happens only once. "Metrics series nearly exhausted" fires at 80% of
+the limit on series.
+The limit on series protects the memory of the server, which Mimir shares with
+Loki and Grafana. It is an upper bound and no promise: how many series the
+default instance can hold has not been measured. To store more, take a larger
+instance type and build an image with a higher `max_global_series_per_user`.
+Nodes that together send more than 100,000 samples a second are asked to wait and
+send again.
 
 ### One implementation for Terraform and CloudFormation
 
@@ -1963,9 +2171,10 @@ The Grafana admin password, the CA and the push token are generated on the
 instance at first boot and stored in AWS Secrets Manager secrets that the
 template creates empty. They are in no template, no state file and no
 user-data. The instance role may read these three secrets and write new values
-into them. A firewall rule on the instance lets only root, Grafana and Loki use
-the role. The write permission is rarely needed after the first boot, so "Sign in
-to Grafana" shows how to take it away.
+into them. A firewall rule on the instance lets only root, Grafana, Mimir and
+Loki use the role. If the rule cannot be loaded, nginx and Alloy do not start.
+The write permission is rarely needed after the first boot, so
+"Sign in to Grafana" shows how to take it away.
 
 The CA and the token have secrets of their own because their readers differ:
 a node reads the push secret, with the token and the certificate of the CA,
@@ -1988,26 +2197,25 @@ nodes, which read it from a secret of their own or from a file.
 ### Alerts: Grafana-managed rules
 
 Grafana evaluates the rules and sends the notifications. One rule engine
-covers both Prometheus and Loki queries, the SNS contact point signs with
+covers the queries of both Mimir and Loki, the SNS contact point signs with
 the instance role, and no further daemon runs on the server.
 
 ### Versions
 
-Grafana 13.4.1, Loki 3.7.11 and Alloy 1.23.0 come from the Grafana package
-repository. Prometheus 3.13.7, the long-term support line, comes from its
-release archive, checked against a SHA-256 that is pinned in the Packer
-template. nginx and OpenSSL are those of Debian 13, at the version that is
-current when the image is built.
+Grafana 13.4.1, Mimir 3.2.7, Loki 3.7.11 and Alloy 1.23.0 come from the Grafana
+package repository. nginx and OpenSSL are those of Debian 13, at the version that
+is current when the image is built.
 
 ## Limits
 
-- One server, no high availability. The metrics live on one EBS volume.
+- One server, no high availability.
+- Mimir runs as a single process in its classic architecture, which a later
+  release will deprecate, see [Metrics storage](#metrics-storage-mimir-on-s3).
 - One push token for all nodes. It does not prove which node pushes.
 - The server's own CA is unknown to browsers. Import it, or give the server a
   certificate of your own.
-- The metrics and Grafana's database stay in one availability zone. The logs are
-  in S3, except for the last hour or so.
+- Grafana's database stays in one availability zone, on one EBS volume. The
+  metrics and logs are in S3, except for the last hour or so.
 - Alerts go to a standard SNS topic only, not to a FIFO topic.
-- Only the logs are in the bucket. The metrics are on the data volume.
 - Debian 13 only.
 - Dashboards and alert rules change with a new image, not at run time.

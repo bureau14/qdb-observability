@@ -62,7 +62,7 @@ wait_for_volume() {
     waited=$((waited + 2))
   done
   die "no volume attached as /dev/$ATTACHMENT after ${WAIT_SECONDS}s;" \
-    "attach it, then run: systemctl start prometheus loki grafana-server"
+    "attach it, then run: systemctl start mimir loki grafana-server"
 }
 
 # The devices that carry the label, one per line. Probes them all and does

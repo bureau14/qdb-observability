@@ -17,10 +17,10 @@ server logs the refused requests in the journal of nginx and sends these lines
 to Loki, where they count as warnings of the monitoring server.
 
 With --all-ports it also checks that Grafana's port serves no plain HTTP and
-that the server's other ports are closed. For that the security group of the
-server must admit this node to all TCP ports for the time of the check, and a
-group of this node must let it out to them. The groups would otherwise answer
-in place of the server.
+that the ports of the programs behind nginx are closed. For that the security
+group of the server must admit this node to these ports for the time of the
+check, and a group of this node must let it out to them. The groups would
+otherwise answer in place of the server. The README lists the ports.
 
 Prints one line per check, and never the token.
 
@@ -43,8 +43,10 @@ from typing import NamedTuple
 ALLOY_ENV = pathlib.Path("/run/qdb-observability/alloy.env")
 
 UI_PORT = 443
-# Grafana, Loki, Mimir, Prometheus, the gRPC ports of Mimir and Loki, Alloy.
-CLOSED_PORTS = [3000, 3100, 9009, 9090, 9095, 9096, 12345]
+# Grafana, Loki, the gossip port of Mimir, Mimir, Prometheus, which earlier
+# images had, the gRPC ports of Mimir and Loki, Alloy. The README opens these
+# and UI_PORT for the time of the check.
+CLOSED_PORTS = [3000, 3100, 7946, 9009, 9090, 9095, 9096, 12345]
 
 TIMEOUT_S = 10
 
@@ -78,8 +80,7 @@ METRICS_PUSH = Push(
     },
     # No bytes, compressed with snappy: the length 0.
     body=b"\x00",
-    # Mimir and Prometheus.
-    answers=(200, 204),
+    answers=(200,),
     encoded_path="/api%2Fv1/pu%73h",
 )
 
@@ -99,16 +100,23 @@ PUSHES = [METRICS_PUSH, LOGS_PUSH]
 # handed the whole text could resolve it to the path at its end.
 FRAGMENT = "#/../../../../metrics"
 
-# What the stores serve besides the pushes: queries, a remote read, the
-# receiver under its own name, operations and their own metrics.
+# What the stores serve besides the pushes: queries, a remote read, another
+# way to push, their settings and state, and their own metrics. Two are paths of
+# Prometheus, which nothing here serves any more.
+#
+# A GET of each of these must only read. The stores also take a GET as the
+# order to flush or to shut down, and a proxy that lets it through is what this
+# script looks for.
 CLOSED_PATHS = [
     "/prometheus/api/v1/query?query=up",
+    "/prometheus/api/v1/read",
     "/api/v1/query?query=up",
-    "/api/v1/read",
     "/api/v1/write",
+    "/otlp/v1/metrics",
     "/loki/api/v1/query_range?query=%7Bsource%3D%22qdbd%22%7D",
-    "/flush",
-    "/ingester/shutdown",
+    "/config",
+    "/services",
+    "/ingester/ring",
     "/metrics",
 ]
 
@@ -352,7 +360,7 @@ def parse_arguments():
     p.add_argument(
         "--all-ports",
         action="store_true",
-        help="also check the ports that a node does not reach; needs a rule for all TCP ports",
+        help="also check the ports that a node need not reach; the security groups must allow them",
     )
     return p.parse_args()
 

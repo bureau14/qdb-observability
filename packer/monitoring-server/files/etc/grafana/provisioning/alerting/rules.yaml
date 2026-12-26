@@ -537,9 +537,9 @@ groups:
           description: >-
             Observed: {{ humanizePercentage $values.A.Value }} of the filesystem is free.
             First check: "Filesystem space available" on the Node dashboard shows how fast it fills up.
-            On the monitoring server, /var/lib/observability holds all metrics, and the logs that are not in the bucket
-            yet: shorten the retention of the metrics or enlarge the volume, and look in the journal of loki for failed
-            uploads.
+            On the monitoring server, /var/lib/observability holds the Grafana database, the metrics of the last hours, and
+            what is not in the bucket yet: look in the journals of mimir and loki for failed uploads, or enlarge the
+            volume. A shorter retention frees nothing there.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -975,8 +975,8 @@ groups:
               refId: A
               instant: true
               expr: >-
-                max by (cluster, instance, job) (last_over_time(up{job=~"prometheus|loki|grafana"}[2m]))
-                or 0 * group by (cluster, instance, job) (present_over_time(up{job=~"prometheus|loki|grafana"}[1d]))
+                max by (cluster, instance, job) (last_over_time(up{job=~"mimir|loki|grafana"}[2m]))
+                or 0 * group by (cluster, instance, job) (present_over_time(up{job=~"mimir|loki|grafana"}[1d]))
           - refId: B
             datasourceUid: __expr__
             model:
@@ -1139,10 +1139,11 @@ groups:
               conditions:
                 - evaluator: { type: gt, params: [0] }
 
-      # The rules below read the metrics that Alloy reports about itself, on
-      # the nodes and on the monitoring server.
-      - uid: qdb-metrics-push-failing
-        title: Metrics are lost on the way to the server
+      # Loki applies the retention every 15 minutes. The time of the last success
+      # is 0 from a start of Loki to its first run. The start counts until then,
+      # so a retention that never succeeds fires too.
+      - uid: qdb-loki-retention-stopped
+        title: Loki does not delete old logs
         condition: B
         for: 5m
         noDataState: KeepLast
@@ -1152,11 +1153,248 @@ groups:
           severity: warning
           category: monitoring
         annotations:
+          summary: "Loki on {{ $labels.instance }} no longer applies the retention of the logs"
+          description: >-
+            Observed: {{ humanizeDuration $values.A.Value }} since the last success, or since the start of Loki when there
+            was none. Logs stay in the bucket after their retention has ended, and the bucket grows.
+            First check: the journal of loki on the monitoring server names the error. Then the rights of the instance role
+            to the bucket, and the free space of /var/lib/observability.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                time() - max by (cluster, instance) (loki_compactor_apply_retention_last_successful_run_timestamp_seconds{job="loki"} > 0
+                or process_start_time_seconds{job="loki"})
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [21600] }
+
+      # Mimir and Loki count a failure only when they did not expect it. The time
+      # in "for" is longer than the window, so one failure, which the stores
+      # make good by trying again, does not fire.
+      - uid: qdb-object-storage-failing
+        title: Object storage fails
+        condition: B
+        for: 15m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: critical
+          category: monitoring
+        annotations:
+          summary: "{{ $labels.job }} on {{ $labels.instance }} cannot use the S3 bucket"
+          description: >-
+            Observed: {{ humanize $values.A.Value }} requests to the bucket failed during the last ten minutes. New metrics
+            and logs are still taken and stay on the data volume, which fills up. They would be lost with it.
+            First check: the journal of {{ $labels.job }} on the monitoring server names the error. Then the route to S3,
+            the policy of the bucket, and the rights of the instance role to the bucket and its KMS key.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 900, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                increase((sum by (cluster, instance, job) ({__name__=~"thanos_objstore_bucket_operation_failures_total|loki_objstore_bucket_operation_failures_total", job=~"mimir|loki"})
+                or 0 * max by (cluster, instance, job) (up{job=~"mimir|loki"} == 1))[10m:30s])
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+      # Mimir reports no time for what it has not done since it started, so the
+      # start of the process stands in. A new server writes the first index with
+      # its first block, after about an hour and a half.
+      - uid: qdb-bucket-index-old
+        title: Index of the metrics in the bucket is old
+        condition: B
+        for: 5m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: critical
+          category: monitoring
+        annotations:
+          summary: "Mimir on {{ $labels.instance }} does not renew the index of the metrics in the S3 bucket"
+          description: >-
+            Observed: the index, or the start of Mimir when there is none since, is {{ humanizeDuration $values.A.Value }}
+            old. Mimir writes it every minute. Once it is 24 hours old, every query for metrics fails, and with it every
+            alert rule on metrics.
+            First check: the journal of mimir on the monitoring server, for errors of the compactor, which writes the index.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                time() - max by (cluster, instance)
+                ({__name__=~"cortex_bucket_index_last_successful_update_timestamp_seconds|process_start_time_seconds", job="mimir"})
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [10800] }
+
+      # Mimir gives the time of the oldest block that it has not uploaded, and 0
+      # when there is none. The time in "for" is longer than the window, so one
+      # failure, which Mimir makes good by trying again, does not fire.
+      - uid: qdb-metrics-not-uploaded
+        title: Metrics are not uploaded
+        condition: B
+        for: 15m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: critical
+          category: monitoring
+        annotations:
+          summary: "Mimir on {{ $labels.instance }} does not bring its metrics into the S3 bucket"
+          description: >-
+            Observed: {{ $values.A.Value }}, where 1 or more means that a block waits for its upload for more than an hour, or
+            that Mimir failed to write one during the last ten minutes. The metrics stay on the data volume, which fills up.
+            They would be lost with it.
+            First check: the journal of mimir on the monitoring server names the error. Then the free space of
+            /var/lib/observability.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                max by (cluster, instance) (
+                (cortex_ingester_oldest_unshipped_block_timestamp_seconds{job="mimir"} > bool 0)
+                * (time() - cortex_ingester_oldest_unshipped_block_timestamp_seconds{job="mimir"} > bool 3600))
+                + max by (cluster, instance) (increase(cortex_ingester_tsdb_compactions_failed_total{job="mimir"}[10m]) > bool 0)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+      # A run is due every hour. One that finds no space on the disk has failed
+      # too. The start of Mimir stands in until the first run is done.
+      - uid: qdb-metrics-not-compacted
+        title: Metrics in the bucket are not compacted
+        condition: B
+        for: 5m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: warning
+          category: monitoring
+        annotations:
+          summary: "Mimir on {{ $labels.instance }} does not compact the metrics in the S3 bucket"
+          description: >-
+            Observed: the last good run, or the start of Mimir when there is none since, was
+            {{ humanizeDuration $values.A.Value }} ago. Nothing is lost, but the small blocks add up, and queries over long
+            times become slow.
+            First check: the free space of /var/lib/observability, where Mimir compacts. Then the journal of mimir on the
+            monitoring server, which names the error.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                time() - max by (cluster, instance)
+                ({__name__=~"cortex_compactor_last_successful_run_timestamp_seconds|process_start_time_seconds", job="mimir"})
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [10800] }
+
+      # At the limit Mimir also refuses what a new node reports about itself, so
+      # no rule on the metrics of that node can fire.
+      - uid: qdb-metrics-series-nearly-exhausted
+        title: Metrics series nearly exhausted
+        condition: B
+        for: 5m
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: warning
+          category: monitoring
+        annotations:
+          summary: "Mimir on {{ $labels.instance }} holds more than 80% of the series that it accepts"
+          description: >-
+            Observed: {{ humanizePercentage $values.A.Value }} of the limit. At the limit Mimir refuses every new series: a
+            node that is added then does not appear at all.
+            First check: which metric or host has the most series. Then a larger instance type, and an image with a higher
+            max_global_series_per_user.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                max by (cluster, instance) (cortex_ingester_memory_series{job="mimir"})
+                / max by (cluster, instance) (cortex_ingester_local_limits{job="mimir", limit="max_global_series_per_user"} > 0)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.8] }
+
+      # The rules below read the metrics that Alloy reports about itself, on
+      # the nodes and on the monitoring server. What they count is lost for good,
+      # so one time is enough.
+      - uid: qdb-metrics-push-failing
+        title: Metrics are lost on the way to the server
+        condition: B
+        for: 0s
+        noDataState: KeepLast
+        missing_series_evals_to_resolve: 1440
+        execErrState: Error
+        labels:
+          severity: warning
+          category: monitoring
+        annotations:
           summary: "Host {{ $labels.instance }} of cluster {{ $labels.cluster }} loses metrics"
           description: >-
-            Observed: {{ humanize $values.A.Value }} samples lost during the last five minutes: Prometheus refused them, or
-            Alloy dropped them before it sent them.
-            First check: the journal of the alloy service on this host quotes the answer of Prometheus.
+            Observed: up to {{ humanize $values.A.Value }} samples lost during the last five minutes: Mimir refused them, or
+            Alloy dropped them before it sent them. When Mimir refuses some samples of a push, Alloy counts all of them.
+            First check: the journal of the alloy service on this host quotes the answer of Mimir. It names the limit when
+            the server holds too many series.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -1179,7 +1417,7 @@ groups:
       - uid: qdb-logs-push-failing
         title: Logs are lost on the way to the server
         condition: B
-        for: 5m
+        for: 0s
         noDataState: KeepLast
         missing_series_evals_to_resolve: 1440
         execErrState: Error
