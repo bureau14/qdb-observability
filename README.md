@@ -2261,12 +2261,12 @@ finds what is missing to the minute, without the generator of the test above.
 Grafana keeps its database, a single SQLite file, on a small EBS volume. There is
 no copy of it in S3 and no database server beside it. The volume is there in any
 case: with it, a server that dies without a shutdown loses seconds of metrics and
-logs, and without it up to about an hour and a half. A copy in S3 would always be
-a little behind, and would need a program that makes it and one that brings it
-back at a start. A database server is one more service to pay for and to
-maintain, for a few MB. The price of the volume is that the server is tied to
-one availability zone, and that the loss of the volume is the loss of what
-[The data volume](#the-data-volume) lists.
+logs, and without it up to about an hour and a half, or more while the bucket is
+out of reach. A copy in S3 would always be a little behind, and would need a
+program that makes it and one that brings it back at a start. A database server
+is one more service to pay for and to maintain, for a few MB. The price of the
+volume is that the server is tied to one availability zone, and that the loss of
+the volume is the loss of what [The data volume](#the-data-volume) lists.
 
 By the source code of Grafana, it writes silences and the memory of which alerts
 were sent to the database only every 15 minutes and at a planned stop. So a
