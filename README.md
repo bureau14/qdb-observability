@@ -378,7 +378,7 @@ print(json.dumps({n: open(f).read() for n, f in zip(names, sys.argv[1:])}))' \
 The server hands `ca_certificate` on to every node. It refuses one that holds a
 private key, or anything else that is not a certificate.
 
-Delete the file, and run `sudo systemctl start qdb-observability-tls` on the
+Delete the file, and run `sudo systemctl restart qdb-observability-tls` on the
 server or wait for the next day. The server looks at the secret at every boot
 and once a day, so a renewed certificate needs the same two steps and no
 restart. A certificate that does not fit its key is refused and the old one
