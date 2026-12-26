@@ -49,8 +49,9 @@ nodes what they need through a secret.
 
 - Packer, OpenTofu or Terraform 1.6 or newer with the AWS provider 6.10 or
   newer, and the AWS CLI v2 with its Session Manager plugin. Python 3.9 or
-  newer for the checks in `verify/`. Tested with Packer 1.16, OpenTofu 1.13 and
-  Terraform 1.7.
+  newer for the checks in `verify/` and the build of the server image, which
+  also needs a git clone of this repository. Tested with Packer 1.16, OpenTofu
+  1.13 and Terraform 1.7.
 - AWS credentials in the environment, for example `AWS_PROFILE`. The `aws`
   commands below act in the region of the AWS CLI, which must be the region
   of the deployment: check `AWS_REGION` and `AWS_DEFAULT_REGION`.
@@ -76,28 +77,68 @@ that git ignores. Each directory has an `.example` file to copy.
 ```
 cd packer/monitoring-server
 cp local.auto.pkrvars.hcl.example local.auto.pkrvars.hcl   # then edit
-packer init .
-packer validate .
-packer build .
+export AWS_REGION=us-east-1
+./build.sh
 ```
 
-The file needs four values: `region`, `vpc_id`, `subnet_id`, and
+The script builds in the region of `AWS_REGION`, whatever the file says. The
+file needs three more values: `vpc_id`, `subnet_id`, and
 `ssh_source_cidrs`, the address ranges that Packer connects from. Use the
 `/32` of the machine that runs Packer, or else the narrowest range that it
 connects from, such as that of your VPN. An empty list, a malformed range
 and a range that covers every address are refused. With a valid range that
 does not contain your address the build ends in an SSH timeout.
 
+Without the file, give the values as options. The script passes all options
+on to `packer build`, except the two of its own that are described below:
+
+```
+./build.sh -var vpc_id=vpc-xxxxxxxxxxxxxxxxx -var subnet_id=subnet-xxxxxxxxxxxxxxxxx \
+  -var 'ssh_source_cidrs=["10.0.0.10/32"]'
+```
+
 The AWS credentials need the permissions that the Packer documentation
 lists for its
-[Amazon plugin](https://developer.hashicorp.com/packer/integrations/hashicorp/amazon).
+[Amazon plugin](https://developer.hashicorp.com/packer/integrations/hashicorp/amazon),
+and `ssm:PutParameter` and `ssm:GetParameter` on the parameter
+`/qdb/observability/server/ami-id`, or on the one that you name with
+`--parameter`. A build with `--no-parameter` needs neither of the two, so
+someone who may not change the image of the next deployment can still build.
 
 Every build takes the newest Debian 13 image and current Debian packages.
 Set `source_ami` to start from one certain Debian image instead.
 
 The build takes about 20 minutes, most of it the snapshot. The image is
-named `QuasarDB-Monitoring-Server-<YYYYMMDDhhmmss>`; its id is printed at
-the end and written to `packer-manifest.json`.
+named `QuasarDB-Monitoring-Server-<YYYYMMDDhhmmss>`. The script prints its id
+at the end and writes it to the SSM parameter
+`/qdb/observability/server/ami-id`, which names the last image whose id the
+script recorded in this account and region, for either architecture. To
+read the id again, and to see which commit of this repository the image was
+built from:
+
+```
+aws ssm get-parameter --name /qdb/observability/server/ami-id \
+  --query Parameter.Value --output text
+aws ec2 describe-images --image-ids ami-xxxxxxxxxxxxxxxxx \
+  --query "Images[0].Tags[?Key=='GitCommit'].Value" --output text
+```
+
+A commit that ends in `-dirty` means that the checkout differed from the
+commit: a file under `packer/monitoring-server`, `packer/common` or `node` was
+changed, added or deleted and not committed.
+
+All files under `packer/monitoring-server/files` and `node` are uploaded for
+the image. The script stops before the build when git ignores one of them, such
+as a key, a certificate, a `.DS_Store` or a `__pycache__` directory, and names
+it. Delete it or move it away.
+
+The script removes no older image.
+When the build succeeds and the parameter cannot be written, the script fails
+and names the image, which is complete and can be used by its id. AWS checks
+the id before the parameter changes, which can take minutes. The script waits
+for up to 5 minutes and also fails when it cannot confirm the new value by
+then. The parameter can still change after that: read it again with the
+command that the script prints before you deploy.
 
 The image holds Grafana, Mimir for the metrics, Loki for the logs and Grafana
 Alloy at the versions set in `monitoring-server.pkr.hcl`, and the nginx of
@@ -1328,11 +1369,22 @@ aws cloudformation delete-stack --stack-name qdb-monitoring \
 
 The first command ends with an error once the deletion has failed.
 
-The image and its snapshot stay until they are removed:
+The images and their snapshots stay until they are removed, and so does the
+parameter that names the last image. The first command lists the images of
+all builds, the second removes one of them, and the third removes the
+parameter:
 
 ```
+aws ec2 describe-images --owners self \
+  --filters 'Name=name,Values=QuasarDB-Monitoring-Server-*' \
+  --query 'Images[].[ImageId,Name]' --output text
 aws ec2 deregister-image --image-id ami-xxxxxxxxxxxxxxxxx --delete-associated-snapshots
+aws ssm delete-parameter --name /qdb/observability/server/ami-id
 ```
+
+The first command does not show an image that was built with another name
+(`-var name=...`). Put that name in the filter to find it. A parameter that
+you named with `--parameter` is removed in the same way as the third.
 
 ## Make a QuasarDB node observable
 
@@ -1903,8 +1955,8 @@ Run every block from the root of the repository. In every directory, copy
 the `.example` variable file first and fill it in.
 
 1. Build the server image, see [Build the server image](#build-the-server-image),
-   and the two fixture images. Each build prints the id of its image and
-   writes it to `packer-manifest.json`:
+   and the two fixture images. Each build prints the id of its image. Those
+   of the fixture images are also written to `packer-manifest.json`:
 
    ```
    (cd fixtures/packer/qdbd     && packer init . && packer build .)
@@ -2001,9 +2053,9 @@ and the server uses the topic.
 2. The server, as in [Remove](#remove). With CloudFormation, wait for the
    end: `aws cloudformation wait stack-delete-complete --stack-name qdb-monitoring`
 3. `(cd fixtures/opentofu/alert-topic && tofu destroy)`
-4. The three images with their snapshots, one command for each id. The ids
-   are in the three `packer-manifest.json` files, also those of earlier
-   builds:
+4. The images with their snapshots, one command for each id. [Remove](#remove)
+   lists the ids of the server images. Those of the fixture images are in
+   their two `packer-manifest.json` files, also those of earlier builds:
 
    ```
    aws ec2 deregister-image --image-id ami-xxxxxxxxxxxxxxxxx --delete-associated-snapshots
