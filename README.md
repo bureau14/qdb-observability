@@ -1448,6 +1448,7 @@ The alert rules are in
 | Errors in the QuasarDB log                   | `qdbd` logged a line of level error or above in the last 15 minutes      | at once       |
 | Errors in the RocksDB log                    | The same for the RocksDB log                                             | at once       |
 | Monitoring service down                      | Mimir, Loki or Grafana had no good scrape within 2 minutes               | 2 minutes     |
+| Server certificate needs attention           | The server cannot apply it, or warned about it within the last hour      | 5 minutes     |
 | Alert rules are not evaluated                | Evaluations failed or were skipped in the last 5 minutes                 | 10 minutes    |
 | Alert notifications fail                     | A notification failed in the last 15 minutes                             | at once       |
 | Loki does not accept logs                    | Loki answered pushes with a 5xx status in the last 5 minutes             | 5 minutes     |
