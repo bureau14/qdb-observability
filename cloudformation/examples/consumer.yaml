@@ -126,7 +126,12 @@ Resources:
       #
       # cloud-init writes the file at the first boot only. A changed value, such
       # as the URLs after the server got a DNS name, needs a new instance or the
-      # same change in the file on this one.
+      # same change in the file on this one, followed by
+      #   sudo systemctl restart qdb-observability-node alloy
+      # That loses what Alloy has not sent yet. Another MonitoringStackName is
+      # such a change too: the update moves the policy and the group to the
+      # other server at once, but the file still has the URLs and the secret of
+      # the old one, and the node reports to neither until all three are changed.
       UserData:
         Fn::Base64:
           Fn::Sub:
