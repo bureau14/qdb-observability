@@ -961,7 +961,8 @@ tofu state rm \
   module.monitoring_server.aws_s3_bucket_server_side_encryption_configuration.data
 ```
 
-With CloudFormation the deletion of the stack fails at the bucket. Repeat it
+With CloudFormation the deletion of the stack fails at the bucket while it holds
+objects. **An empty bucket is deleted.** After the failure, repeat the deletion
 and leave the bucket out. CloudFormation accepts that only for a stack in the
 state `DELETE_FAILED`:
 
