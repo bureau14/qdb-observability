@@ -6,6 +6,8 @@ data "aws_partition" "current" {}
 
 data "aws_region" "current" {}
 
+data "aws_caller_identity" "current" {}
+
 data "aws_subnet" "server" {
   id = var.subnet_id
 }
@@ -490,10 +492,19 @@ data "aws_iam_policy_document" "server" {
     }
   }
 
+  # A bucket name says nothing about its owner, and a deleted name can be taken
+  # by anybody. The condition, here and below, keeps the metrics and logs in
+  # this account.
   statement {
     sid       = "ListBucket"
     actions   = ["s3:ListBucket"]
     resources = [local.bucket_arn]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
   }
 
   # The metrics are below mimir/ and the logs below loki/. Whatever else is in
@@ -509,6 +520,12 @@ data "aws_iam_policy_document" "server" {
       "s3:AbortMultipartUpload",
     ]
     resources = ["${local.bucket_arn}/mimir/*", "${local.bucket_arn}/loki/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
   }
 
   # S3 uses the key in the name of the caller. The condition limits the role to
