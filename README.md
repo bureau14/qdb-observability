@@ -248,7 +248,8 @@ The plan also fails when the data volume cannot have what you ask for:
 
 The plan also fails with `couldn't find resource` when the SSM parameter does
 not exist, because no image was built in this account and region. It is not
-read while `ami_id` is set or `instance_enabled` is `false`.
+read while `ami_id` is set or `instance_enabled` is `false`. The parameter must
+have the type `String` and hold one image id, or the plan fails too.
 
 ### CloudFormation
 
