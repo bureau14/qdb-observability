@@ -521,6 +521,7 @@ outlives the instance and holds:
   does.
 - **The newest metrics and logs**: what Mimir and Loki have not uploaded yet, and
   about the last day of metrics for fast queries.
+- **Plugins** that somebody installed in Grafana. This stack needs none.
 
 **The server is tied to this volume, and so to its availability zone.** The
 volume cannot be attached in another zone, and a server without it does not
@@ -540,6 +541,7 @@ and the bucket has no copy of Grafana's database. When the volume is lost:
 | Other users, permissions, preferences, dashboards made by hand | Lost                                                                         |
 | Silences, and the memory of which alerts were sent             | Lost. Alerts that still fire are sent once more, also those you had silenced |
 | Credentials of datasources that somebody added                 | Lost, together with those datasources                                        |
+| Plugins that somebody installed in Grafana                     | Lost                                                                         |
 
 So keep a dashboard that you need as a file in the image, see
 [Dashboards and alerts](#dashboards-and-alerts).
