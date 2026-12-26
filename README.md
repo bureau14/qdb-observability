@@ -2188,6 +2188,13 @@ larger instance type and build an image with a higher
 `max_global_series_per_user`. Nodes that together send more than 100,000 samples a
 second are asked to wait and send again.
 
+A query for metrics may hold 256 MiB of memory. A larger one fails with an error
+that names the limit, so that it does not take the memory that the server needs to
+record. Mimir runs a query over more than a day as one query for each day, and the
+limit holds for each of them. It runs four at a time, which together hold about
+1 GiB at the most, and the others wait. Choose a shorter time or fewer series, or raise
+`max_estimated_memory_consumption_per_query` in the same way.
+
 What the default instance used under the load of
 [that test](#what-a-lost-or-a-replaced-server-costs), with 65,778 series and
 12,000 log lines a minute:
