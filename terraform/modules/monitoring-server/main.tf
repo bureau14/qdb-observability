@@ -677,6 +677,19 @@ resource "aws_ebs_volume" "data" {
   # is refused by the network interface below.
   lifecycle {
     ignore_changes = [availability_zone, kms_key_id]
+
+    # EC2 finds these two only when it makes or changes the volume, and then the
+    # apply can have removed the instance. Every gp3 volume may have 3000 IOPS,
+    # also one that is too small for them by the ratio.
+    precondition {
+      condition     = var.data_volume_iops <= max(3000, 500 * var.data_volume_size_gb)
+      error_message = "A data volume of ${var.data_volume_size_gb} GiB cannot have ${var.data_volume_iops} IOPS. AWS allows at most 500 per GiB, and 3000 for a volume of any size."
+    }
+
+    precondition {
+      condition     = var.data_volume_throughput_mibps <= 0.25 * var.data_volume_iops
+      error_message = "A data volume with ${var.data_volume_iops} IOPS cannot have a throughput of ${var.data_volume_throughput_mibps} MiB/s. AWS allows at most 0.25 MiB/s per IOPS."
+    }
   }
 }
 
