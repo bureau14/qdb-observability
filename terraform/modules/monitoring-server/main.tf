@@ -305,8 +305,13 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "data" {
   }
 }
 
+# A destroy removes the settings of the bucket before it fails at a bucket that
+# holds objects. This one stays until the bucket itself goes, so that a bucket
+# that is left behind is still closed to the public.
 resource "aws_s3_bucket_public_access_block" "data" {
   count = local.creates_bucket ? 1 : 0
+
+  skip_destroy = true
 
   bucket                  = aws_s3_bucket.data[0].id
   block_public_acls       = true

@@ -575,8 +575,8 @@ What a change does depends on the setting:
   other bucket. A bucket that the deployment created and that holds objects is
   not deleted. CloudFormation leaves it behind, and it no longer belongs to the
   stack. With OpenTofu or Terraform, take it out of the state first, as shown
-  in [Remove](#remove). Otherwise they delete its settings, such as the public
-  access block, and then report an error at every `apply` until it is empty.
+  in [Remove](#remove). Otherwise they delete its settings, all but the block on
+  public access, and then report an error at every `apply` until it is empty.
 - **The permissions boundary**: the role changes in place.
 - **The KMS key** and **the availability zone** cannot change, see "Move to
   another zone". OpenTofu and Terraform do accept it when `kms_key_arn` is
@@ -587,7 +587,7 @@ What a change does depends on the setting:
 - **The name** must stay as it is. A new `name` in OpenTofu or Terraform
   replaces the security groups, the role, the push policy and the secrets. It
   also tries to replace a bucket that the deployment created. When that holds
-  objects, the `apply` deletes the settings of the bucket and then fails, as
+  objects, the `apply` deletes most settings of the bucket and then fails, as
   with `bucket_name`. The old ingest clients group cannot be deleted while nodes
   carry it, and nodes that know only the old group and the old push secret can
   no longer push. A new stack name in CloudFormation creates a second, separate
@@ -899,10 +899,11 @@ runs goes on writing into its bucket, once more when it stops:
 
 When the bucket still holds objects, step 4 fails at the bucket, and the data
 volume and the secrets are gone all the same. Empty the bucket and repeat
-step 4. After a failed `tofu destroy` the bucket has also lost its settings: the
-encryption with your key, the block on public access, the rule for unfinished
-uploads and the policy that refuses plain HTTP. If you decide to keep it after
-all, set them again. With CloudFormation the bucket still has them.
+step 4. After a failed `tofu destroy` the bucket has also lost settings: the
+encryption with your key, the rule for unfinished uploads and the policy that
+refuses plain HTTP. If you decide to keep it after all, set them again. The
+block on public access stays, when the last `apply` was with this version of the
+module. With CloudFormation the bucket still has all of them.
 
 **To keep a bucket that the deployment created**, leave out step 3. With
 OpenTofu or Terraform, take the bucket and its settings out of the state before
