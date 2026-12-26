@@ -672,9 +672,10 @@ sudo journalctl -u nginx --since '20 minutes ago' | grep may_push=0
 ```
 
 Leave 20 minutes between a new token and a new CA, or a certificate of another
-CA. The CA goes to the nodes through the same secret, and that change ends the
-time in which the old token is accepted. If it happens, the nodes wait until
-they have read the secret, and lose nothing.
+CA. The CA goes to the nodes through the same secret. The old token is then
+accepted only until the server reads its secrets again, at the next boot or within
+a day, and a node that still has it waits until it has read the secret. A new CA
+is also no way to shut out a leaked token: for that, do step 1 twice as above.
 
 #### The CA of the server
 
