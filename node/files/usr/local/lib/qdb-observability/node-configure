@@ -184,8 +184,10 @@ if not isinstance(token, str) or not re.fullmatch("[0-9a-fA-F]{64}", token):
     sys.exit("node-configure: the push secret must hold a JSON object with a \"token\" of 64 hexadecimal digits")
 if not isinstance(ca, str) or (ca and not certificates_load(ca)):
     sys.exit("node-configure: the \"ca\" of the push secret must be certificates in PEM form or an empty text")
-open(sys.argv[2], "w").write(token)
-open(sys.argv[3], "w").write(ca)
+# A full disk can show only when a file is closed, and must fail here.
+for path, text in ((sys.argv[2], token), (sys.argv[3], ca)):
+    with open(path, "w") as f:
+        f.write(text)
 ' "$1" "$2" "$3"
 }
 
