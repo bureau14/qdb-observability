@@ -329,8 +329,10 @@ changes nothing on it. What it needs:
   server can take over the bucket of an earlier one that no longer runs.
 - No lifecycle rule expires objects below `mimir/` or `loki/`. The server
   deletes them itself when their retention ends.
-- With versioning, a rule deletes old versions. Otherwise everything that the
-  server deletes stays, and costs money.
+- Nothing else is stored below `mimir/` and `loki/`, now or later, except what an
+  earlier monitoring server left there.
+- With versioning, a rule deletes old versions and expired delete markers.
+  Otherwise everything that the server deletes stays, and costs money.
 - A rule removes unfinished uploads, as in a bucket that the deployment makes.
 - When it is encrypted with a customer managed key, the instance role can use
   that key. The role has the right for `kms_key_arn` only. For another key,
@@ -881,13 +883,18 @@ runs goes on writing into its bucket, once more when it stops:
    aws s3 rm s3://<bucket> --recursive
    ```
 
-   The deployment never deletes a bucket of your own. Remove only what the
-   server wrote there:
+   The deployment never deletes a bucket of your own, so there you can leave out
+   this step. These two commands delete everything below the two prefixes,
+   whoever wrote it, also what an earlier monitoring server left there. Add
+   `--dryrun` first, to see the list and delete nothing:
 
    ```
    aws s3 rm s3://<bucket>/mimir/ --recursive
    aws s3 rm s3://<bucket>/loki/ --recursive
    ```
+
+   In a bucket with versioning they only add delete markers. The old versions
+   stay until the lifecycle rule of your bucket removes them.
 
 4. Remove the rest, with one of these. This deletes the data volume, the three
    secrets and the bucket that the deployment created:
