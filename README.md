@@ -329,9 +329,13 @@ data volume only. It is more
 uploads the metrics in blocks of one hour, as a rule about half an hour after
 each block is complete. Loki uploads logs when they span an hour, or earlier when
 they are many or a source is quiet for 15 minutes, and up to a quarter of an hour
-and a few minutes later the index without which nobody finds them. Both upload the rest when
-the server stops as planned. So the bucket alone is enough for a new server to
-show the metrics and logs again. On an empty data volume the newest metrics can
+and a few minutes later the index without which nobody finds them.
+
+Both upload the rest when the server stops as planned, and what they do not get
+done stays on the volume. When that is nothing, the bucket alone is enough for a
+new server to show the metrics and logs again. Before you give the volume up,
+[check that everything is in the bucket](#check-that-everything-is-in-the-bucket).
+On an empty data volume the newest metrics can
 take a minute or two to appear: 14 seconds in the test on AWS, but in a lab up to
 one minute. Nothing says so meanwhile.
 
