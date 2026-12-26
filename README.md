@@ -144,6 +144,20 @@ A deployment takes the image from this parameter unless you give it an id. So
 once a server exists, a build also decides what the next apply or stack update
 does to it, see [Replace the image](#replace-the-image).
 
+To build an image that the next deployment must not take by itself, such as one
+of a branch or for the other architecture, use one of these options. It must
+come before all others:
+
+```
+./build.sh --parameter /qdb/observability/server/ami-id-test
+./build.sh --no-parameter
+```
+
+The first writes the id to the parameter that you name. A deployment reads it
+when `ami_ssm_parameter_name` or `ServerAmiParameterName` has that name. The
+second writes no parameter. Deploy its image by the id that the script prints,
+with `ami_id` or `ServerAmiId`.
+
 The image holds Grafana, Mimir for the metrics, Loki for the logs and Grafana
 Alloy at the versions set in `monitoring-server.pkr.hcl`, and the nginx of
 Debian, together with the datasources, dashboards and alert rules under
