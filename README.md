@@ -897,8 +897,17 @@ resource "aws_secretsmanager_secret" "push" {
 }
 ```
 
-Every plan that would delete one of them then fails. To remove the
-server, delete the file first.
+Every plan that would delete one of them then fails, except when the module call
+itself is gone from your configuration: the protection goes with it, and the
+`apply` deletes them.
+
+Before you [remove](#remove) the server, take the protection away. With OpenTofu
+or Terraform delete the file. With CloudFormation:
+
+```
+aws cloudformation update-termination-protection \
+  --stack-name qdb-monitoring --no-enable-termination-protection
+```
 
 ### Remove
 
@@ -932,7 +941,8 @@ runs goes on writing into its bucket, once more when it stops:
    stay until the lifecycle rule of your bucket removes them.
 
 4. Remove the rest, with one of these. This deletes the data volume, the three
-   secrets and the bucket that the deployment created:
+   secrets and the bucket that the deployment created. When you protected them,
+   take that away first, see [Protect the data](#protect-the-data):
 
    ```
    tofu destroy
