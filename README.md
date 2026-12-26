@@ -602,7 +602,9 @@ What a change does depends on the setting:
   emptied, but do not do that. The volumes keep their key, while the instance
   role loses the right to use it, and the server can no longer read what is
   already in the bucket. When it has to be, first attach a policy for the key to
-  the role, as for another key in [The bucket](#the-bucket).
+  the role, as for another key in [The bucket](#the-bucket). Also then, a bucket
+  that the deployment created encrypts new objects with a key of S3 and no longer
+  with yours.
 - **The name** must stay as it is. A new `name` in OpenTofu or Terraform
   replaces the security groups, the role, the push policy and the secrets. It
   also tries to replace a bucket that the deployment created. When that holds
