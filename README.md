@@ -2316,11 +2316,21 @@ the `.example` variable file first and fill it in.
    (cd fixtures/opentofu/cluster && tofu init && tofu apply)
    ```
 
-   Two example roots take `ingest` from the server without a copy:
-   `terraform/examples/cluster-from-remote-state` in place of this step, and
-   `terraform/examples/server-and-cluster` in place of steps 3 and 4, without
-   the alert topic. Run them in their own directory, see
-   [Remove everything](#remove-everything) for their removal.
+   Two example roots take `ingest` from the server without a copy. Run `tofu`
+   and `tofu output` in their own directory. Both have a variable `region`, which
+   must name the same region as `AWS_REGION`:
+   - `terraform/examples/cluster-from-remote-state`, in place of this step. It
+     reads the state file in `terraform/examples/monitoring-server`, so deploy
+     the server in that directory in step 3.
+   - `terraform/examples/server-and-cluster`, in place of steps 3 and 4. It takes
+     no alert topic. So leave out step 2, [See an alert arrive](#see-an-alert-arrive)
+     and step 3 of [Remove everything](#remove-everything).
+
+   With a server from CloudFormation, a single node can take the place of the
+   cluster, see [A single node with CloudFormation](#a-single-node-with-cloudformation).
+   That section has a check of its own. So leave out step 5 and
+   [See an alert arrive](#see-an-alert-arrive), which need the cluster. To check
+   the server too, run `check_server.py` without `--expect-qdbd-nodes`.
 
    **Warning:** the database is on the root volumes of the nodes. A later
    `apply` that changes an image, the name, the node count, the server's
@@ -2330,8 +2340,8 @@ the `.example` variable file first and fill it in.
 5. Give the instances ten minutes, then [check the deployment](#check-a-deployment).
    The nodes wait up to 15 minutes for their keys. When a node or the REST
    API is still missing after that, `journalctl -u qdb-fixture` on the
-   instance says why. `tofu output` in `fixtures/opentofu/cluster` shows the
-   instance ids for Session Manager.
+   instance says why. `tofu output` in `fixtures/opentofu/cluster`, or in the
+   directory of the example root, shows the instance ids for Session Manager.
 
 Node 1 creates the keys of the cluster and of three users at its first boot
 and puts them into three Secrets Manager secrets: one for the nodes, one for
@@ -2343,6 +2353,35 @@ key nor the monitoring user's.
 No key has to leave the instances. If a test needs one, read it into a file
 that only you can read, outside the repository, and delete it afterwards: a
 key printed to a terminal stays in its history and its logs.
+
+### A single node with CloudFormation
+
+`cloudformation/examples/consumer.yaml` is a stack with one node. It shows how a
+stack of yours plugs into the server. It needs a server from CloudFormation in
+the same account and region, and an image with the node component. One of the two
+fixture images will do, but QuasarDB does not start from it here. So only host
+metrics arrive, and an alert says that QuasarDB is down. A comment at `ImageId`
+in the file says how to avoid that.
+
+```
+aws cloudformation deploy --stack-name qdb-consumer \
+  --template-file cloudformation/examples/consumer.yaml \
+  --capabilities CAPABILITY_IAM \
+  --parameter-overrides MonitoringStackName=qdb-monitoring \
+    VpcId=vpc-xxxxxxxxxxxxxxxxx SubnetId=subnet-xxxxxxxxxxxxxxxxx \
+    ImageId=ami-xxxxxxxxxxxxxxxxx
+```
+
+A stack that is complete does not prove that data arrives. Give the node five
+minutes, and then run this query in Grafana, under Explore with the datasource
+`Prometheus`. The cluster has the name of the stack, and the result must be 1:
+
+```
+up{job="node", cluster="qdb-consumer"}
+```
+
+When it is not, the commands at the end of [At deployment](#at-deployment) show
+the reason on the node.
 
 ### See an alert arrive
 
@@ -2388,7 +2427,13 @@ and the server uses the topic.
 1. `(cd fixtures/opentofu/cluster && tofu destroy)`, or the same in
    `terraform/examples/cluster-from-remote-state`. Leave this step out for
    `terraform/examples/server-and-cluster`: step 2 in that directory removes the
-   cluster too.
+   cluster too. Remove the stack of the single node, if you made it:
+
+   ```
+   aws cloudformation delete-stack --stack-name qdb-consumer
+   aws cloudformation wait stack-delete-complete --stack-name qdb-consumer
+   ```
+
 2. The server, as in [Remove](#remove): disable the instance, empty the bucket,
    destroy the rest. With CloudFormation, wait for the
    end: `aws cloudformation wait stack-delete-complete --stack-name qdb-monitoring`
