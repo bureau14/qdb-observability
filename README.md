@@ -398,12 +398,16 @@ A server that runs goes on, for a while:
   down, the nodes hold theirs back.
 - **When the volume is lost during the outage, everything since the outage began
   is lost**, and what was not uploaded before it.
-- Queries for recent data work, and queries for older data can fail. After 24
-  hours without the bucket every query for metrics fails, also one for recent
-  data, because Mimir no longer trusts its copy of the list of blocks. The
-  metrics still arrive.
-- Six alert rules look back further than the data volume alone can answer, and so
-  need the bucket at once. "QuasarDB node down", "Host not reporting", "QuasarDB
+- Queries for metrics work when they reach back no further than the end of the
+  last block in the bucket, which is half an hour to an hour and a half before
+  the outage. An older query also asks the bucket and can fail, even for metrics
+  that the data volume has. The dashboards open on the last hour, so at first
+  they can fail too. Queries for the newest logs work, and queries for older logs
+  can fail. After 24 hours without the bucket every query for metrics fails, also
+  one for recent data, because Mimir no longer trusts its copy of the list of
+  blocks. The metrics still arrive.
+- Six alert rules look back further than that last block, and so need the bucket
+  at once. "QuasarDB node down", "Host not reporting", "QuasarDB
   REST API down", "Filesystem became read-only" and "Monitoring service down"
   look back a day, and "Disk fills up within a day" six hours. They go into the
   state Error, and Grafana sends an alert that says so. **A node that fails in
