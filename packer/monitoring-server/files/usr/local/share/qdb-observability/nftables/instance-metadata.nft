@@ -1,7 +1,8 @@
 # Who may reach the instance metadata service, which hands out the credentials
 # of the instance role: root (cloud-init, the SSM agent, server-configure,
-# server-tls) and Grafana, which publishes to SNS. Prometheus, Loki, Alloy and
-# the workers of nginx take input from the network and need no credentials.
+# server-tls), Grafana, which publishes to SNS, and Loki, which stores in S3.
+# Prometheus, Alloy and the workers of nginx take input from the network too
+# and need no credentials.
 #
 # Loaded by qdb-observability-metadata-access.service. The first two lines
 # replace the table of an earlier load and touch no other table.
@@ -12,7 +13,7 @@ delete table inet qdb_observability
 table inet qdb_observability {
   chain output {
     type filter hook output priority filter; policy accept;
-    ip daddr 169.254.169.254 meta skuid != { root, grafana } counter reject
-    ip6 daddr fd00:ec2::254 meta skuid != { root, grafana } counter reject
+    ip daddr 169.254.169.254 meta skuid != { root, grafana, loki } counter reject
+    ip6 daddr fd00:ec2::254 meta skuid != { root, grafana, loki } counter reject
   }
 }

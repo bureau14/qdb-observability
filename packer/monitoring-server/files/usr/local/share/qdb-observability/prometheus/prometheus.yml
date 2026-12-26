@@ -19,7 +19,8 @@ storage:
     out_of_order_time_window: 3h
     # Whichever limit is reached first deletes the oldest metrics. The share is
     # of the whole data volume and follows it when it is enlarged. The rest is
-    # for the logs, which Loki can only limit by age, and for Grafana.
+    # for Grafana and for the logs that are not in the bucket yet, which grow
+    # while S3 is out of reach.
     retention:
       time: "@METRICS_RETENTION@"
       percentage: 50

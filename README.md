@@ -1,8 +1,8 @@
 # qdb-observability
 
 A self-hosted observability stack for QuasarDB on AWS: one small instance
-next to a QuasarDB cluster that stores the cluster's metrics and logs on its
-own disk, shows them in Grafana and sends alerts to an SNS topic.
+next to a QuasarDB cluster that stores the cluster's logs in an S3 bucket and
+its metrics on a disk, shows both in Grafana and sends alerts to an SNS topic.
 
 This is a prototype. It runs on Debian 13 and has been tested with QuasarDB
 3.14.4 on arm64 (Graviton).
@@ -19,10 +19,10 @@ This is a prototype. It runs on Debian 13 and has been tested with QuasarDB
 | Grafana Alloy                    |   https,  |   :443 people             |
 |   host metrics, log files,       |   token   |     -> Grafana            |
 |   qdb_rest /metrics              |           |        dashboards, alerts |
-+----------------------------------+           +------------+--------------+
-                                                            | alerts
-                                                            v
-                                                        SNS topic
++----------------------------------+           +-----+-------------+-------+
+                                                     | logs        | alerts
+                                                     v             v
+                                                 S3 bucket     SNS topic
 ```
 
 Every node pushes. The server knows no node, opens no connection to a node
@@ -59,7 +59,7 @@ nodes what they need through a secret.
   - The image build downloads packages from the Debian mirrors,
     `apt.grafana.com`, `github.com` and `s3.amazonaws.com`, so it needs a
     route to the internet, for example a NAT gateway.
-  - The running server downloads nothing. It calls Secrets Manager and
+  - The running server downloads nothing. It calls S3, Secrets Manager and
     Systems Manager, and SNS when an alert topic is set. A route to the
     internet or VPC endpoints for these services will do.
   - Every QuasarDB node that reports to the server calls Secrets Manager too,
@@ -217,7 +217,7 @@ The AWS CLI reads a parameter list as JSON only, hence the conversion with
 | `private_ip`                    | `ServerPrivateIp`                 | chosen       | Fixed address of the server                                                         |
 | `dns_name`                      | `ServerDnsName`                   | none         | Name to use in place of the address, see below                                      |
 | `root_volume_size_gb`           | `ServerRootVolumeSizeGb`          | 16           |                                                                                     |
-| `data_volume_size_gb`           | `ServerDataVolumeSizeGb`          | 50           | Holds all metrics and logs                                                          |
+| `data_volume_size_gb`           | `ServerDataVolumeSizeGb`          | 50           | Holds the metrics, Grafana's database and the newest logs                           |
 | `data_volume_iops`              | `ServerDataVolumeIops`            | 3000         | From 3000 to 80000, at most 500 per GiB                                             |
 | `data_volume_throughput_mibps`  | `ServerDataVolumeThroughputMibps` | 125          | From 125 to 2000, at most 0.25 per IOPS                                             |
 | `bucket_name`                   | `ServerBucketName`                | created      | Existing bucket to use, see [The bucket](#the-bucket)                               |
@@ -294,7 +294,7 @@ Both have the same outputs:
 | `tls_secret_arn`                  | `TlsSecretArn`                | The secret with the server's own CA, or with your certificate |
 | `push_secret_arn`                 | `PushSecretArn`               | The secret with the push token and the CA certificate         |
 | `push_policy_arn`                 | `PushPolicyArn`               | The policy that lets a node read that secret                  |
-| `data_volume_id`                  | `DataVolumeId`                | The volume with all metrics and logs                          |
+| `data_volume_id`                  | `DataVolumeId`                | The volume with the metrics and Grafana's database            |
 | `bucket_name`                     | `BucketName`                  | The bucket, created or your own                               |
 | `iam_role_name`                   | `IamRoleName`                 | The role of the instance                                      |
 
@@ -310,9 +310,14 @@ disabled.
 
 ### The bucket
 
-The deployment has an S3 bucket for metrics and logs, metrics below `mimir/`
-and logs below `loki/`. **The image does not use it yet**: it still keeps
-everything on the data volume, and the bucket stays empty.
+Loki keeps the logs in an S3 bucket, below `loki/`. **The metrics are not in it
+yet**: Prometheus keeps them on the data volume. The prefix `mimir/` is set
+aside for them and stays empty.
+
+The logs of the last hour or so are on the data volume only. Loki uploads them
+when they are an hour old, or earlier when a source is quiet for 15 minutes,
+and uploads the rest when the server stops as planned. So the bucket alone is
+enough for a new server to show the logs again.
 
 Without `bucket_name` the deployment creates the bucket. It is encrypted, with
 your key when `kms_key_arn` is set, admits no public access and no plain HTTP,
@@ -328,7 +333,8 @@ changes nothing on it. What it needs:
   data, and the one with the shorter retention would delete the other's. A new
   server can take over the bucket of an earlier one that no longer runs.
 - No lifecycle rule expires objects below `mimir/` or `loki/`. The server
-  deletes them itself when their retention ends.
+  deletes them itself when their retention ends. Only `loki/fake/` may have such
+  a rule, see [Log storage](#log-storage-loki-on-s3).
 - Nothing else is stored below `mimir/` and `loki/`, now or later, except what an
   earlier monitoring server left there.
 - With versioning, a rule deletes old versions and expired delete markers.
@@ -360,6 +366,16 @@ aws s3api head-bucket --bucket <bucket> --expected-bucket-owner \
 Give the VPC a gateway endpoint for S3 and add it to the route table of the
 subnet. It costs nothing, and the traffic to the bucket then does not go
 through the NAT gateway, which charges for every gigabyte.
+
+While the server cannot reach the bucket:
+
+- A running Loki goes on taking logs and keeps them on the data volume until it
+  can upload them. A query for older logs can fail.
+- A Loki that starts gives up and exits. systemd starts it again and again, and
+  the nodes hold their logs back until it runs. The metrics go on.
+- A stop of the server takes up to five minutes, because Loki goes on trying to
+  upload. What it could not upload stays on the data volume, and the next start
+  reads it.
 
 ### Trust the certificate of the server
 
@@ -479,14 +495,19 @@ get a shell on the instance and look at:
 
 ```
 systemctl --failed
-journalctl -b -u 'qdb-observability-*'
+sudo journalctl -b -u 'qdb-observability-*'
 ```
 
 Two causes are likely. Without a route to Secrets Manager, nginx waits for its
 certificate and Grafana for its password, so no port answers. Both say so in
-the journal, and Prometheus and Loki run. Without a data volume within ten
+the journal, and Prometheus runs. Without a data volume within ten
 minutes of the start, Grafana, Prometheus and Loki do not run, nginx answers
 with status 502, and the instance needs a restart once the volume is attached.
+
+When Grafana answers but shows no logs, Loki may not reach its bucket, or may
+not be allowed to use it. It then stops and starts again and again, and
+`sudo journalctl -b -u loki` names the error of S3.
+
 When Session Manager cannot reach the instance either, look at the route from
 the subnet to the AWS APIs first.
 
@@ -528,7 +549,8 @@ Later, when the secret cannot be read within a minute, Grafana starts with
 the password it has. nginx has no such way out: at every boot it needs the TLS
 secret and the push secret, and until they can be read nobody reaches Grafana
 and no node can push.
-Prometheus and Loki never wait for a secret.
+Prometheus and Loki never wait for a secret, but Loki needs the bucket, see
+[The bucket](#the-bucket).
 
 The instance role can read the current value of the secret, not an earlier
 one, and can write a new value. Only the first boot writes. The permission
@@ -648,7 +670,11 @@ the lines it had read and not yet delivered.
 ### Replace the image
 
 OpenTofu and Terraform replace the instance in one `apply` with the new
-`ami_id`. The data volume and the address stay.
+`ami_id`. The data volume, the bucket and the address stay.
+
+Update the module or template together with the image, to the same version. An
+image that misses a setting of its deployment says so in the journal of
+`qdb-observability-server`, and neither Prometheus, Loki nor Grafana starts.
 
 CloudFormation starts a replacement before it removes the old instance,
 which cannot work while the old one holds the address and the volume. It
@@ -671,6 +697,28 @@ server off:
    nothing, and the metrics that it holds back are lost when its Alloy
    restarts.
 
+**From a version that did not use S3**, make sure before the update that the
+server will reach the bucket. Otherwise it takes in nothing that belongs there:
+
+- The subnet needs a route to S3: a gateway endpoint or a NAT gateway.
+- A permissions boundary must allow `s3:ListBucket` on the bucket, and
+  `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and
+  `s3:AbortMultipartUpload` on its objects. With `kms_key_arn` it must also
+  allow `kms:Decrypt` and `kms:GenerateDataKey` through S3.
+
+**From a version that kept the logs on the data volume**, the logs from before
+are not copied to the bucket, and Grafana no longer shows them. The metrics
+stay. The old logs still take their space on the volume. Once you are sure that
+you will not go back to the old image, delete them in a [shell](#get-a-shell) on
+the server:
+
+```
+sudo rm -rf /var/lib/observability/loki
+```
+
+Take care to name this directory exactly. Loki now keeps its files in
+`/var/lib/observability/stores/loki`, which must stay.
+
 A newer image may number its system users differently. The server hands
 the directories on the data volume to the right users when it starts.
 
@@ -684,7 +732,10 @@ stack is rolled back. Do not count on a snapshot from it.
 Deploy a second server under another name in the new zone instead, attach
 its ingest clients group to the nodes and its push policy to their roles, and
 give them its `QDB_OBS_SERVER` and `QDB_OBS_PUSH_SECRET_ID`. Keep the old server until nobody needs its data any more, then remove
-it. There is no ready procedure that carries the old data over.
+it. There is no ready procedure that carries the old metrics over. The logs are
+in the bucket: a new server that is deployed with the old one's `bucket_name`
+shows them, but only after the old server has stopped for good, because two
+servers must never share a bucket.
 
 ### Get a shell
 
@@ -1738,6 +1789,50 @@ The limits of the parsing:
   in it, is split.
 - An entry is cut off at 250 KiB, because Loki refuses more than 256 KB.
 
+### Log storage: Loki on S3
+
+The bucket makes the logs independent of the server and of its availability
+zone, and its size needs no planning. Loki uses the storage client that Loki 4
+makes the default. It keeps everything below a prefix, so that logs and metrics
+can share a bucket, which the older client offers only as an experiment.
+
+The write-ahead log, the index that is being built and the working files of
+Loki are in `/var/lib/observability/stores/loki` on the data volume. That
+decides what is lost with a server:
+
+| Event                                       | Logs that are lost                         |
+| ------------------------------------------- | ------------------------------------------ |
+| Planned stop or replacement                 | None                                       |
+| The instance is lost, the data volume stays | The last seconds that were not on disk yet |
+| The data volume is lost too                 | Up to about an hour and a half             |
+
+These follow from the settings and the source code of Loki 3.7.11, and have not
+been measured on AWS. The last row is the sum of the greatest age of a chunk (one
+hour), the quiet time after which a chunk is closed (15 minutes) and the
+interval of the index (15 minutes, and a few more until it is uploaded). The
+defaults of Loki would make it almost three hours. The price is more and
+smaller objects in the bucket.
+
+Run in a lab with Loki 3.7.11 and a stand-in for S3: a stop uploaded chunk and
+index, and a start on an empty disk then showed the line. Lines that were pushed
+while the bucket was away survived the end of the process on the local disk.
+
+Loki deletes logs from the bucket when their retention ends, about two hours
+after it has taken them out of the index. The list of what waits for its deletion
+is in the bucket too. A lifecycle rule on all of `loki/` must not do this work:
+it would also delete the index.
+
+Loki finds what to delete in the index. So chunks whose index was lost with the
+data volume stay in the bucket for good: those that were uploaded in about the
+last quarter of an hour before the loss, each with up to an hour of its stream.
+To remove them, give a bucket of your own a rule that expires objects below
+`loki/fake/` only, where Loki keeps the chunks and nothing else. Its time must be
+clearly longer than `logs_retention_days` plus those two hours, for example a
+week longer. Raise it before you raise the retention: otherwise it deletes logs
+that the index still names. The deployment makes no such rule.
+
+Loki gets 20 percent of the memory of the instance as a soft limit.
+
 ### Transport: nodes push
 
 Alloy pushes metrics with Prometheus remote write and logs with the Loki
@@ -1795,14 +1890,17 @@ server then still records itself when nginx or its certificate is broken.
 ### Limits of the server
 
 All nodes share one token. Whoever has it, and reaches the push port, can push
-under the name of another node and can fill the disk. It can read and delete
-nothing.
+under the name of another node, can fill the disk with metrics and can grow the
+bucket with logs. It can read and delete nothing.
 
-Grafana, and every plugin that somebody installs in it, runs with access to
-the instance role. A flaw there can give away the admin password and the key
-of the CA, and can put another CA and token into the push secret, which every
-node takes within 20 minutes. "Sign in to Grafana" shows how to deny the role
-to write the secrets once they are filled.
+Loki and Grafana, with every plugin that somebody installs in it, run with
+access to the instance role. A flaw in one of them can give away the admin
+password and the key of the CA, can put another CA and token into the push
+secret, which every node takes within 20 minutes, and can delete all logs in the
+bucket. Two things reduce that. "Sign in to Grafana" shows how to deny the role
+to write the secrets once they are filled. And a bucket of your own can have
+versioning, so that what is deleted can be brought back for as long as your rule
+for old versions keeps it.
 
 Prometheus is made to scrape, and its documentation advises against its
 remote-write receiver as a general way to collect metrics. Here the
@@ -1812,16 +1910,16 @@ Do not use this server for much more than that.
 What arrives late or is too large is lost in these cases, also when the
 node still has it:
 
-| Limit                                                            | Set in           |
-| ---------------------------------------------------------------- | ---------------- |
-| A sample more than three hours older than the newest one         | `prometheus.yml` |
-| A log line older than seven days                                 | `config.yml`     |
-| A log line over an hour older than the newest one of its stream  | default of Loki  |
-| The part of a log line above 256 KB, which is cut off and marked | `config.yml`     |
+| Limit                                                              | Set in           |
+| ------------------------------------------------------------------ | ---------------- |
+| A sample more than three hours older than the newest one           | `prometheus.yml` |
+| A log line older than seven days                                   | `config.yml`     |
+| A log line over 30 minutes older than the newest one of its stream | `config.yml`     |
+| The part of a log line above 256 KB, which is cut off and marked   | `config.yml`     |
 
 Prometheus deletes its oldest metrics before their retention ends when it
-fills half of the data volume. Loki limits its logs by age only, so the
-volume must be large enough for them.
+fills half of the data volume. Loki limits its logs by age only: the bucket has
+room for all of them, and what they cost grows with them.
 
 ### One implementation for Terraform and CloudFormation
 
@@ -1865,8 +1963,8 @@ The Grafana admin password, the CA and the push token are generated on the
 instance at first boot and stored in AWS Secrets Manager secrets that the
 template creates empty. They are in no template, no state file and no
 user-data. The instance role may read these three secrets and write new values
-into them. A firewall rule on the instance lets only root and Grafana use the
-role. The write permission is rarely needed after the first boot, so "Sign in
+into them. A firewall rule on the instance lets only root, Grafana and Loki use
+the role. The write permission is rarely needed after the first boot, so "Sign in
 to Grafana" shows how to take it away.
 
 The CA and the token have secrets of their own because their readers differ:
@@ -1903,13 +2001,13 @@ current when the image is built.
 
 ## Limits
 
-- One server, no high availability. Metrics and logs live on one EBS volume.
+- One server, no high availability. The metrics live on one EBS volume.
 - One push token for all nodes. It does not prove which node pushes.
 - The server's own CA is unknown to browsers. Import it, or give the server a
   certificate of your own.
-- The data stays in one availability zone.
+- The metrics and Grafana's database stay in one availability zone. The logs are
+  in S3, except for the last hour or so.
 - Alerts go to a standard SNS topic only, not to a FIFO topic.
-- Local storage only. The deployment has a bucket for metrics and logs, but the
-  image does not use it yet.
+- Only the logs are in the bucket. The metrics are on the data volume.
 - Debian 13 only.
 - Dashboards and alert rules change with a new image, not at run time.

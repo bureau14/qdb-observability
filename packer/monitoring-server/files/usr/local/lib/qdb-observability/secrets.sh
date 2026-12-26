@@ -32,8 +32,9 @@ setting() {
 }
 
 # region_of ARN
+# Prints nothing for a value without a colon, such as the name of a secret.
 region_of() {
-  printf '%s' "$1" | cut -d: -f4
+  printf '%s' "$1" | cut -s -d: -f4
 }
 
 # --- calls to Secrets Manager ----------------------------------------------------
