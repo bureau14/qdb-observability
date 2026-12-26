@@ -2100,7 +2100,13 @@ every missing sample and line can be found. The server held 65,778 series.
 - **Planned replacement.** There was no server for about 2 minutes and 20
   seconds. The old one uploaded at its stop what only the volume held, and the
   nodes sent afterwards what they had held back. Mimir answered two pushes with
-  status 500 while it started, and the nodes sent those again too.
+  status 500 while it started, and the nodes sent those again too. "None" is what
+  the nodes sent. It holds when the replacement is shorter than the time for which
+  they can hold back, see [Change a setting](#change-a-setting). An upload that the
+  old server did not finish stays on the volume for the new one, see
+  [Check that everything is in the bucket](#check-that-everything-is-in-the-bucket).
+  The last metrics and journal lines of the old server itself can be missing,
+  because its Alloy holds them on the root volume, which is deleted.
 - **Without a shutdown.** The instance was reset under load. The nodes lost
   nothing on their side. What is lost is what the server had taken in and not yet
   written to the disk: for the metrics, the two scrapes before the reset.
