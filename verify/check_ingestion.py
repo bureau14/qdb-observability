@@ -43,6 +43,9 @@ CLOSED_PORTS = [3000, 3100, 9009, 9090, 9095, 9096, 12345]
 
 TIMEOUT_S = 10
 
+# Prometheus remote write requires that the sender names itself.
+USER_AGENT = "qdb-observability-check-ingestion/1"
+
 
 class CannotRun(Exception):
     """A reason why the checks say nothing about the server."""
@@ -193,7 +196,7 @@ class Answer(NamedTuple):
 def ask(connection, method, path, headers=None, body=None):
     """Sends the path as it is written here: http.client does not normalize it."""
     try:
-        connection.request(method, path, body, headers or {})
+        connection.request(method, path, body, {"User-Agent": USER_AGENT, **(headers or {})})
         r = connection.getresponse()
         return Answer(r.status, r.read())
     finally:
