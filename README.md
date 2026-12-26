@@ -418,9 +418,10 @@ could not be uploaded stays on the data volume, and the next start reads it.
 A planned stop uploads everything, and what it does not get done stays on the
 data volume for the next start. Nobody has to check that, unless **the data
 volume is to be given up**: before a removal that keeps the bucket, or a move to
-a server in another zone that takes the bucket over. AWS does not wait long for
-an instance that shuts down, so stop the services yourself first, in a
-[shell](#get-a-shell) on the server:
+a server in another zone that takes the bucket over. The same holds before
+**the server gets another bucket**, see [Change a setting](#change-a-setting).
+AWS does not wait long for an instance that shuts down, so stop the services
+yourself first, in a [shell](#get-a-shell) on the server:
 
 1. Stop nginx, so that the nodes hold back what they have, then Grafana, then
    the stores. The second command returns when the uploads are done:
