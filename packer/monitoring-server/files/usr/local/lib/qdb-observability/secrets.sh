@@ -116,6 +116,9 @@ first_version_id() {
 # Prints the secret value. When the secret is empty, it first gets what the
 # command GENERATOR prints. What counts is always the value that is read back
 # and never the one that was written: another server can have been first.
+# GENERATOR runs in a subshell of its own, so its variables and an exit in it
+# do not reach this function. It must return its own failures, because set -e
+# has no effect in it.
 fill_secret() (
   rc=0
   value=$(read_secret "$1") || rc=$?
@@ -129,7 +132,7 @@ fill_secret() (
     f=$(temporary_file) || exit 1
     trap 'rm -f "$f"' EXIT
     trap 'exit 1' HUP INT TERM
-    "$2" >"$f" || exit 1
+    ("$2") >"$f" || exit 1
     write_secret "$1" "$f" "$id" || true
     rc=0
     value=$(read_secret "$1") || rc=$?
