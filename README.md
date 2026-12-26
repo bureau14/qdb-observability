@@ -628,8 +628,10 @@ wait for a new token or CA, it holds its metrics and logs back and sends them
 afterwards.
 
 The commands for the server run in a [shell](#get-a-shell) on it. The two
-`rotate` commands write secrets: when you denied the instance role to do that,
-take the denial away first, see [Sign in to Grafana](#sign-in-to-grafana).
+`rotate` commands write secrets: `rotate-push` the push secret, `rotate-ca` the
+TLS secret and the push secret. When you denied the instance role to do that, take
+the denial away first and put it back afterwards, see
+[Sign in to Grafana](#sign-in-to-grafana).
 
 #### The server's certificate
 
@@ -706,6 +708,9 @@ is also no way to shut out a leaked token: for that, do step 1 twice as above.
    and import it into the browsers in place of the old one. After a leak, do
    not leave the old one in any browser: whoever has its key can still pretend
    to be any site there.
+4. After a leak of the key, also change [the push token](#the-push-token) twice, the
+   first time 20 minutes after step 1. Whoever has the key could pretend to be the
+   server to every node that still trusted the old CA, and read the token.
 
 #### A new DNS name while clusters are connected
 
