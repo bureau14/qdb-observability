@@ -581,13 +581,16 @@ estimate for 300,000 series, the limit of the server:
 
 - About 7 GB for the last day of metrics, which Mimir keeps on the volume. The
   figure is scaled up from the test, where 26 minutes of metrics took 26 MB.
+- About 2 GB for the write-ahead log of Mimir, which holds the newest metrics.
+  This is scaled up too: Mimir used 433 MB after two hours of the test, and we take
+  most of that to be the log.
 - About 4.5 GB for the compaction of a whole day, for which Mimir fetches the
   blocks of that day to the volume. This is a planning figure of
   [Grafana](https://grafana.com/docs/mimir/latest/manage/run-production-environment/planning-capacity/).
 - Half as much again to spare, as Grafana advises.
 
-Together that is about 17 GB. So 20 GiB is just enough near the limit, and leaves
-little for what piles up while the bucket is out of reach. Take a larger volume
+Together that is about 20 GB. So 20 GiB is too tight near the limit, and leaves
+nothing for what piles up while the bucket is out of reach. Take a larger volume
 there, such as 40 GiB, and a larger one still if you raise the limit.
 
 The retention counts little. Mimir keeps a small index of every block in the
