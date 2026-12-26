@@ -467,8 +467,8 @@ aws cloudformation describe-stacks --stack-name qdb-monitoring --output text \
 ```
 
 The object `ingest` has no raw form: read it with `tofu output ingest`.
-`instance_id` is null, and `InstanceId` absent, while the instance is
-disabled.
+While the instance is disabled, `instance_id` is absent like `InstanceId`, and
+`tofu output -raw instance_id` fails.
 
 `ingest` holds `server_address`, `remote_write_url`, `loki_push_url`,
 `security_group_id`, `ingest_client_security_group_id`, `push_secret_arn` and
