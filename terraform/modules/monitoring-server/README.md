@@ -112,7 +112,8 @@ tofu apply
 
 When the plan stops with
 `reading SSM Parameter (/qdb/observability/server/ami-id): couldn't find resource`,
-no image was built in this account and region: do step 1 there.
+no image was recorded in this account and region: do step 1 there, or see
+[The image](#the-image) when you did.
 
 ### 3. Sign in
 
