@@ -1657,8 +1657,11 @@ A node needs three things of the server's deployment:
    A node in a peered VPC of the same region uses the second way, once the
    peering is active and both VPCs have routes for it. Between regions a rule
    cannot name a group: open the server to the addresses of the nodes with
-   `ingest_ingress_cidr`, and allow the way out to the server's address on a
-   group of the node. A node in another AWS account is not covered, because it
+   `ingest_ingress_cidr` or `ServerIngestIngressCidr`, and allow the way out to
+   the server's address on a group of the node. Such a node reads the push secret
+   in the region of the server. A VPC endpoint for its own region is not enough
+   for that: it needs a NAT gateway or another route there. A node in another AWS
+   account is not covered, because it
    may not read the push secret.
 
 2. The permission: attach the policy `push_policy_arn` to the node's role.
