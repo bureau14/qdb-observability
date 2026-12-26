@@ -2128,8 +2128,9 @@ every missing sample and line can be found. The server held 65,778 series.
 
 Not run on AWS:
 
-- A full day of compaction, and the removal of data at the end of its retention,
-  which takes about two and a half days at the least.
+- A full day of compaction, and the removal of data at the end of its retention.
+  With a retention of one day, a full day of metrics is gone about two and a half
+  days after that day began.
 - The bucket out of reach, for a running server and at a start, with the alert
   "Object storage fails" and the recovery. What
   [When the bucket is out of reach](#when-the-bucket-is-out-of-reach) says rests
