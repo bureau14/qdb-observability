@@ -111,8 +111,8 @@ Set `source_ami` to start from one certain Debian image instead.
 The build takes about 20 minutes, most of it the snapshot. The image is
 named `QuasarDB-Monitoring-Server-<YYYYMMDDhhmmss>`. The script prints its id
 at the end and writes it to the SSM parameter
-`/qdb/observability/server/ami-id`, which always names the last image that was
-built with the script in this account and region, for either architecture. To
+`/qdb/observability/server/ami-id`, which names the last image whose id the
+script recorded in this account and region, for either architecture. To
 read the id again, and to see which commit of this repository the image was
 built from:
 
