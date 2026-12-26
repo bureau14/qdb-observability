@@ -47,8 +47,9 @@ nodes what they need through a secret.
 
 ## Requirements
 
-- Packer, OpenTofu or Terraform 1.6 or newer with the AWS provider 6.10 or
-  newer, and the AWS CLI v2 with its Session Manager plugin. Python 3.9 or
+- Packer 1.10 or newer, below 2.0. OpenTofu or Terraform 1.6 or newer with the
+  AWS provider 6.10 or newer, and below 7.0 for the example roots. The AWS CLI v2
+  with its Session Manager plugin. Python 3.9 or
   newer for the checks in `verify/` and the build of the server image, which
   also needs a git clone of this repository. Tested with Packer 1.16, OpenTofu
   1.13 and Terraform 1.7.
@@ -441,7 +442,7 @@ Five things differ:
 | `root_volume_size_gb`           | `ServerRootVolumeSizeGb`          | 16           |                                                                                     |
 | `data_volume_size_gb`           | `ServerDataVolumeSizeGb`          | 20           | Can grow later, not shrink, see [The data volume](#the-data-volume)                 |
 | `data_volume_iops`              | `ServerDataVolumeIops`            | 3000         | From 3000 to 80000, at most 500 per GiB                                             |
-| `data_volume_throughput_mibps`  | `ServerDataVolumeThroughputMibps` | 125          | From 125 to 2000, at most 0.25 per IOPS                                             |
+| `data_volume_throughput_mibps`  | `ServerDataVolumeThroughputMibps` | 125          | From 125 to 2000, at most 0.25 per IOPS. Some provider releases refuse over 1000    |
 | `bucket_name`                   | `ServerBucketName`                | created      | Existing bucket to use, see [The bucket](#the-bucket)                               |
 | `metrics_retention_days`        | `ServerMetricsRetentionDays`      | 30           | From 1 to 3650                                                                      |
 | `logs_retention_days`           | `ServerLogsRetentionDays`         | 30           | From 1 to 3650                                                                      |
