@@ -38,6 +38,12 @@ Parameters:
   # to see host metrics arrive. QuasarDB does not start from it here, because
   # it waits for the keys that only the fixture cluster makes. So no log line
   # arrives either: a node sends the log files of QuasarDB and nothing else.
+  #
+  # The server sees a QuasarDB that is down, so the critical alert "QuasarDB
+  # node down" or "QuasarDB REST API down" fires. To avoid it, add the lines
+  # QDB_OBS_QDBD=false and QDB_OBS_REST=false to node.env below before you
+  # deploy. Never do so for a real node: they switch off its QuasarDB metrics
+  # and logs.
   ImageId:
     Type: AWS::EC2::Image::Id
     Description: >-
