@@ -1276,6 +1276,16 @@ two directories by itself.
 A newer image may number its system users differently. The server hands
 the directories on the data volume to the right users when it starts.
 
+### Security updates
+
+A running server installs the security updates of Debian every day, and no
+other updates. This covers nginx and the operating system. Grafana, Mimir, Loki
+and Alloy do not come from Debian and stay at the version of the image, so a
+security fix for one of them needs a [new image](#replace-the-image).
+
+Nothing restarts the server by itself. A new kernel takes effect at the next
+restart, and so can a fix in a library that a running service uses.
+
 ### Move to another zone
 
 An EBS volume belongs to one availability zone and keeps its KMS key.
