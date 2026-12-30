@@ -38,6 +38,17 @@ loki.source.journal "monitoring" {
 loki.process "monitoring" {
   forward_to = [loki.write.server.receiver]
 
+  // Loki reports several times a minute, as an error and as a warning, that
+  // it cannot load cache generation numbers. That is the delete API, which its
+  // configuration switches off. Nothing is wrong, and the lines would bury a
+  // real error. Only lines of Loki are dropped: a client chooses the path that
+  // nginx logs, and could hide its request with these words.
+  stage.match {
+    selector            = `{unit="loki.service"} |~ ".*(error loading cache generation numbers|GetCacheGenNumbers).*deletion is not available.*"`
+    action              = "drop"
+    drop_counter_reason = "loki_delete_api_off"
+  }
+
   stage.logfmt {
     mapping = {
       level = "",

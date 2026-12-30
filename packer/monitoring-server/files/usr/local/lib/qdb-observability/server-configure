@@ -21,6 +21,9 @@ set -eu
 SHARE=/usr/local/share/qdb-observability
 RUN=/run/qdb-observability/server
 DATA=/var/lib/observability
+# What a store keeps on this host beside its bucket. On the data volume, so
+# that a crash costs seconds and not what was not uploaded yet.
+STORES_DIR=$DATA/stores
 NOTIFICATIONS=/etc/grafana/provisioning/alerting/notifications.yaml
 # grafana.ini reads the admin password of a new database from this file.
 PASSWORD_FILE=$RUN/grafana-admin-password
@@ -47,34 +50,69 @@ days() {
 
 # --- storage ---------------------------------------------------------------------
 
-# data_directory NAME OWNER GROUP
+# data_directory DIRECTORY OWNER
 # The volume outlives the instance, and a later image can number its users
 # differently: whatever in it belongs to someone else is handed over, also
 # when only a file deep below does. Links are not followed, and a link in
 # place of the directory is refused: it would lead root out of the volume.
 data_directory() {
-  d=$DATA/$1
-  [ ! -L "$d" ] || die "$d is a symbolic link; it must be a directory"
-  mkdir -p "$d"
-  find "$d" -xdev \( ! -user "$2" -o ! -group "$3" \) -exec chown -h "$2:$3" {} +
-  chmod 0750 "$d"
+  [ ! -L "$1" ] || die "$1 is a symbolic link; it must be a directory"
+  mkdir -p "$1"
+  find "$1" -xdev \( ! -user "$2" -o ! -group "$2" \) -exec chown -h "$2:$2" {} +
+  chmod 0750 "$1"
+}
+
+# store_directory NAME
+# NAME is also the user of the store.
+store_directory() {
+  data_directory "$STORES_DIR/$1" "$1"
+}
+
+# memory_share PERCENT
+# That share of the memory of this host, as a whole number of MiB.
+memory_share() {
+  awk -v percent="$1" '$1 == "MemTotal:" { printf "%d", $2 * percent / 100 / 1024 }' /proc/meminfo
+}
+
+# store_env BUCKET REGION MEMORY_PERCENT
+# The part of a store's environment file that does not depend on the store. A
+# Go program that comes near its GOMEMLIMIT collects garbage more often.
+# Without one it takes more memory than it needs from the programs beside it.
+store_env() {
+  cat <<EOF
+QDB_OBS_STORES=$STORES_DIR
+QDB_OBS_BUCKET=$1
+QDB_OBS_REGION=$2
+GOMEMLIMIT=$(memory_share "$3")MiB
+EOF
 }
 
 configure_storage() {
   metrics_days=$(days QDB_OBS_METRICS_RETENTION_DAYS)
   logs_days=$(days QDB_OBS_LOGS_RETENTION_DAYS)
+  bucket=$(setting QDB_OBS_BUCKET '')
+  [ -n "$bucket" ] || die "QDB_OBS_BUCKET is not set; this image needs the deployment of its own version"
+  # The bucket is in the region of the server, which the ARN of a secret names.
+  region=$(region_of "$(setting QDB_OBS_ADMIN_SECRET_ID '')")
+  [ -n "$region" ] || die "QDB_OBS_ADMIN_SECRET_ID is not an ARN, so the region of the bucket is unknown"
 
   # Takes the space of a volume that was enlarged. Does nothing otherwise.
   xfs_growfs "$DATA" >/dev/null 2>&1 || warn "could not grow the filesystem on $DATA"
 
-  data_directory prometheus prometheus prometheus
-  data_directory loki loki loki
-  data_directory grafana grafana grafana
+  data_directory "$DATA/prometheus" prometheus
+  data_directory "$DATA/grafana" grafana
+  store_directory loki
 
   sed "s|@METRICS_RETENTION@|${metrics_days}d|" "$SHARE/prometheus/prometheus.yml" >"$RUN/prometheus.yml"
-  echo "QDB_OBS_LOGS_RETENTION=$((logs_days * 24))h" >"$RUN/loki.env"
+  {
+    store_env "$bucket" "$region" 20
+    echo "QDB_OBS_LOGS_RETENTION=$((logs_days * 24))h"
+    # Half of what Loki gets. Loki does not know the unit MiB, and its MB is
+    # 1024 * 1024 bytes.
+    echo "QDB_OBS_REPLAY_CEILING=$(memory_share 10)MB"
+  } >"$RUN/loki.env"
 
-  echo "server-configure: metrics kept ${metrics_days}d, logs kept ${logs_days}d"
+  echo "server-configure: metrics kept ${metrics_days}d, logs kept ${logs_days}d in the bucket $bucket"
 }
 
 # --- Grafana admin password ----------------------------------------------------
