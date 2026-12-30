@@ -1,0 +1,167 @@
+#!/bin/bash
+# First boot of a fixture qdbd node: gets the keys of the cluster, writes
+# qdbd.conf and leaves the rest to qdbd.service.
+#
+# Node 1 makes the keys and the users and publishes them in three secrets,
+# one per kind of reader. Every other node waits for them. Settings come from
+# /etc/qdb-fixture/fixture.env, which the deployment writes:
+#
+#   FIXTURE_NODE_SECRET_ID        secret with what every node needs
+#   FIXTURE_CLIENT_SECRET_ID      secret with what the REST instance needs;
+#                                 only on node 1
+#   FIXTURE_MONITORING_SECRET_ID  secret with the monitoring user's key; only
+#                                 on node 1
+#   FIXTURE_NODE_INDEX            1, 2, ...
+#   FIXTURE_NODE_COUNT            number of nodes
+#   FIXTURE_SEED                  address of node 1; empty on node 1
+
+set -euo pipefail
+
+SETTINGS=/etc/qdb-fixture/fixture.env
+LIB=/usr/local/lib/qdb-fixture
+CONFIGURED=/etc/qdb/qdbd.conf
+
+# What this node fetched, in memory and only while this script runs.
+FETCHED=/run/qdb-fixture/keys
+# Keys that node 1 made and has not stored in both secrets yet. On disk, so
+# that a boot that was interrupted goes on with the same keys.
+UNPUBLISHED=/var/lib/qdb-fixture/unpublished
+
+# The monitoring key is among them so that node 1 can fill the monitoring
+# secret again when only that one was replaced.
+NODE_FILES=(cluster_private.key cluster_public.key users.conf monitoring.key)
+CLIENT_FILES=(cluster_public.key qdb_rest.key workload.key)
+
+die() {
+  echo "qdbd-configure: $*" >&2
+  exit 1
+}
+
+setting() {
+  sed -n "s/^$1=//p" "$SETTINGS" | tail -n 1
+}
+
+required_setting() {
+  v=$(setting "$1")
+  [ -n "$v" ] || die "$1 is not set in $SETTINGS"
+  printf '%s' "$v"
+}
+
+# --- node 1: the keys -------------------------------------------------------
+
+# add_user DIRECTORY NAME UID PRIVILEGES
+add_user() {
+  qdb_user_add -u "$2" --uid "$3" --privileges "$4" \
+    -p "$1/users.conf" -s "$1/$2.key" >/dev/null
+}
+
+# Do not copy 16894 to a real cluster. It is the sum of select 2, insert 4,
+# update 8, delete 16, index 32, alter 64, create 128, drop 256 and
+# set_transaction 16384: these users may change and drop every table. Give a
+# real user only the privileges it needs.
+#
+# The monitoring user gets no privileges: statistics need none.
+make_keys() {
+  new=$UNPUBLISHED.new
+  rm -rf "$new"
+  install -d -m 0700 "$new"
+  qdb_cluster_keygen -p "$new/cluster_public.key" -s "$new/cluster_private.key" >/dev/null
+  add_user "$new" workload 3 16894
+  add_user "$new" qdb_rest 4 16894
+  add_user "$new" monitoring 10 0
+  sync
+  mv "$new" "$UNPUBLISHED"
+}
+
+publish_keys() {
+  "$LIB/bundle" publish "$node_secret" "${NODE_FILES[@]/#/$UNPUBLISHED/}"
+  "$LIB/bundle" publish "$client_secret" "${CLIENT_FILES[@]/#/$UNPUBLISHED/}"
+  rm -rf "$UNPUBLISHED"
+}
+
+# New keys only when both secrets are known to be empty. With one of the two
+# filled, somebody replaced the other, and the instances that hold the old
+# keys would not get new ones.
+ensure_keys_are_published() {
+  if [ -d "$UNPUBLISHED" ]; then
+    publish_keys
+    return
+  fi
+  node_state=0
+  client_state=0
+  "$LIB/bundle" exists "$node_secret" || node_state=$?
+  "$LIB/bundle" exists "$client_secret" || client_state=$?
+  case "$node_state $client_state" in
+    "0 0") ;;
+    "3 3")
+      make_keys
+      publish_keys
+      ;;
+    "0 3" | "3 0") die "only one of $node_secret and $client_secret has a value: replace both secrets" ;;
+    *) die "cannot tell whether $node_secret and $client_secret have a value" ;;
+  esac
+}
+
+# --- every node ---------------------------------------------------------------
+
+install_keys() {
+  install -o qdb -g qdb -m 0600 "$FETCHED/cluster_private.key" /etc/qdb/cluster_private.key
+  install -o qdb -g qdb -m 0644 "$FETCHED/cluster_public.key" /usr/share/qdb/cluster_public.key
+  install -o qdb -g qdb -m 0644 "$FETCHED/users.conf" /etc/qdb/users.conf
+}
+
+# The file appears last and complete, because its presence ends every later
+# run of this script.
+write_qdbd_conf() {
+  address=$(hostname -I | cut -d' ' -f1)
+  [ -n "$address" ] || die "this host has no address"
+  peers=""
+  if [ -n "$seed" ]; then peers="\"$seed:2836\""; fi
+  cat >"$CONFIGURED.new" <<EOF
+{
+  "local": {
+    "depot": {"rocksdb": {"root": "/var/lib/qdb"}},
+    "logger": {"log_directory": "/var/log/qdb"},
+    "network": {"listen_on": "$address:2836", "log_slow_operation_ms": 100},
+    "chord": {"node_id": "$index/$count", "bootstrapping_peers": [$peers]}
+  },
+  "global": {
+    "security": {
+      "enabled": true,
+      "user_list": "/etc/qdb/users.conf",
+      "cluster_private_file": "/etc/qdb/cluster_private.key"
+    }
+  }
+}
+EOF
+  chown qdb:qdb "$CONFIGURED.new"
+  sync
+  mv "$CONFIGURED.new" "$CONFIGURED"
+}
+
+# --- main ---------------------------------------------------------------------
+
+if [ -e "$CONFIGURED" ]; then exit 0; fi
+[ -f "$SETTINGS" ] || die "$SETTINGS does not exist"
+
+node_secret=$(required_setting FIXTURE_NODE_SECRET_ID)
+index=$(required_setting FIXTURE_NODE_INDEX)
+count=$(required_setting FIXTURE_NODE_COUNT)
+if [ "$index" = 1 ]; then
+  seed=""
+  client_secret=$(required_setting FIXTURE_CLIENT_SECRET_ID)
+  monitoring_secret=$(required_setting FIXTURE_MONITORING_SECRET_ID)
+  ensure_keys_are_published
+else
+  seed=$(required_setting FIXTURE_SEED)
+fi
+
+trap 'rm -rf "$FETCHED"' EXIT
+install -d -m 0700 "$FETCHED"
+"$LIB/bundle" fetch "$node_secret" "$FETCHED" "${NODE_FILES[@]}"
+if [ "$index" = 1 ]; then
+  "$LIB/bundle" publish-file "$monitoring_secret" "$FETCHED/monitoring.key"
+fi
+
+install_keys
+write_qdbd_conf

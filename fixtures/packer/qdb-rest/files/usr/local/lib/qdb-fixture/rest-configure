@@ -1,0 +1,62 @@
+#!/bin/bash
+# First boot of the fixture REST instance: waits for the keys that node 1
+# publishes, then writes the configuration of qdb_rest.
+#
+# Settings come from /etc/qdb-fixture/fixture.env, which the deployment
+# writes:
+#
+#   FIXTURE_CLIENT_SECRET_ID  secret with the cluster's public key and the
+#                             keys of the two users of this instance
+#   FIXTURE_CLUSTER_URI       qdb://node1:2836,node2:2836
+
+set -euo pipefail
+
+SETTINGS=/etc/qdb-fixture/fixture.env
+LIB=/usr/local/lib/qdb-fixture
+FETCHED=/run/qdb-fixture/keys
+CONFIGURED=/etc/qdb/qdb_rest.yaml
+CLIENT_FILES=(cluster_public.key qdb_rest.key workload.key)
+# Made by the image build. The two workload units run as this user.
+WORKLOAD_USER=qdbworkload
+
+die() {
+  echo "rest-configure: $*" >&2
+  exit 1
+}
+
+required_setting() {
+  v=$(sed -n "s/^$1=//p" "$SETTINGS" | tail -n 1)
+  [ -n "$v" ] || die "$1 is not set in $SETTINGS"
+  printf '%s' "$v"
+}
+
+install_keys() {
+  install -D -o root -g root -m 0644 "$FETCHED/cluster_public.key" /usr/share/qdb/cluster_public.key
+  install -o qdb -g qdb -m 0600 "$FETCHED/qdb_rest.key" /etc/qdb/qdb_rest_private.key
+  install -o "$WORKLOAD_USER" -g "$WORKLOAD_USER" -m 0400 "$FETCHED/workload.key" /etc/qdb-fixture/workload.key
+}
+
+# The file appears last and complete, because its presence ends every later
+# run of this script.
+write_rest_config() {
+  cat >"$CONFIGURED.new" <<EOF
+cluster:
+  uri: "$cluster_uri"
+  public_key_file: "/usr/share/qdb/cluster_public.key"
+  user_security_file: "/etc/qdb/qdb_rest_private.key"
+EOF
+  sync
+  mv "$CONFIGURED.new" "$CONFIGURED"
+}
+
+if [ -e "$CONFIGURED" ]; then exit 0; fi
+[ -f "$SETTINGS" ] || die "$SETTINGS does not exist"
+
+client_secret=$(required_setting FIXTURE_CLIENT_SECRET_ID)
+cluster_uri=$(required_setting FIXTURE_CLUSTER_URI)
+
+trap 'rm -rf "$FETCHED"' EXIT
+install -d -m 0700 "$FETCHED"
+"$LIB/bundle" fetch "$client_secret" "$FETCHED" "${CLIENT_FILES[@]}"
+install_keys
+write_rest_config

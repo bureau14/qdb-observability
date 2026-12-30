@@ -1,0 +1,14 @@
+[Unit]
+Description=Configure the fixture REST instance at first boot
+After=cloud-config.service network-online.target
+Wants=network-online.target
+Before=qdb_rest.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=1000
+ExecStart=/usr/local/lib/qdb-fixture/rest-configure
+
+[Install]
+WantedBy=multi-user.target
