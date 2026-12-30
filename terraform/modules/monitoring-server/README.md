@@ -9,8 +9,6 @@ server.
 module "monitoring_server" {
   source = "github.com/bureau14/qdb-observability//terraform/modules/monitoring-server"
 
-  name      = "qdb-monitoring"
-  ami_id    = "ami-xxxxxxxxxxxxxxxxx"
   vpc_id    = "vpc-xxxxxxxxxxxxxxxxx"
   subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
 
@@ -25,8 +23,9 @@ newer. Set an upper bound for the provider in your root.
 
 | Name                            | Type          | Default        | Meaning                                                                                                                  |
 | ------------------------------- | ------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `name`                          | `string`      | required       | Prefix of every `Name` tag. Must not change later                                                                        |
-| `ami_id`                        | `string`      | required       | The monitoring server image                                                                                              |
+| `name`                          | `string`      | see right      | Prefix of every `Name` tag, `"qdb-observability"` by default. Must not change later. A second server needs its own       |
+| `ami_ssm_parameter_name`        | `string`      | see right      | SSM parameter with the id of the image, `"/qdb/observability/server/ami-id"` by default. Not read when `ami_id` is set   |
+| `ami_id`                        | `string`      | `""`           | A certain monitoring server image, in place of the last one built                                                        |
 | `vpc_id`                        | `string`      | required       | Existing VPC                                                                                                             |
 | `subnet_id`                     | `string`      | required       | Existing private subnet with a route to the AWS APIs                                                                     |
 | `private_ip`                    | `string`      | `""`           | Fixed address of the server. Empty lets AWS choose                                                                       |
@@ -79,6 +78,37 @@ shows the metrics and logs of the bucket again. The README of the repository has
 A volume can grow but not shrink. The default of `data_volume_size_gb` was 50
 before the metrics and logs moved to the bucket. A deployment from that time that
 never set it must set 50 before it takes this version, or the `apply` fails.
+
+## The image
+
+By default the module runs the last image that
+`packer/monitoring-server/build.sh` built in the account and region of its
+provider. The script writes the image's id to an SSM parameter, which a plan
+reads unless `ami_id` is set or `instance_enabled` is `false`. Without it the
+plan stops with
+`reading SSM Parameter (/qdb/observability/server/ami-id): couldn't find resource`:
+no image was recorded under this name in this account and region. Usually none
+was built there, or the build could not write the parameter and said so.
+[Build the image](../../../README.md#build-the-server-image) first, or set
+`ami_id`.
+
+When the plan stops with `Your query returned no results`, the image that the
+parameter or `ami_id` names is not in this region or was removed.
+
+After another build, the next apply replaces the instance, whatever else it
+changes. The data volume, the bucket and the address stay. To decide yourself
+when that happens, set `ami_id`. It must be known at plan time.
+
+Whoever may write the parameter chooses the image that the next apply runs, with
+the role of the server, its secrets and its data. The module does not check who
+owns the image. So allow `ssm:PutParameter` on it only to those who build the
+image, or set `ami_id`.
+
+**Do not put a `depends_on` on the module call.** When anything in the
+dependency changes, even a tag, the parameter is read only during the apply.
+The plan then does not know the image, and the instance is replaced although
+the image is the same. Pass references instead, such as the subnet id from
+your network module, or set `ami_id`.
 
 ## Access
 

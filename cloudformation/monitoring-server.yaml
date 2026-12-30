@@ -21,6 +21,8 @@
 # - A change that replaces the instance (a new AMI, private IP or root volume
 #   size) takes two updates, see ServerInstanceEnabled. Terraform needs one
 #   apply, and enlarges the root volume in place.
+# - The SSM parameter ServerAmiParameterName must exist even when ServerAmiId
+#   is set or the instance is disabled. Terraform does not read it then.
 # - Every change of ServerPrivateIp replaces the network interface, also
 #   emptying it, which gives the server a new address. Terraform keeps the
 #   interface when the value is emptied or set to the address it has.
@@ -94,6 +96,7 @@ Metadata:
       - Label:
           default: Instance
         Parameters:
+          - ServerAmiParameterName
           - ServerAmiId
           - ServerInstanceType
           - ServerInstanceEnabled
@@ -117,8 +120,10 @@ Metadata:
         Parameters:
           - ServerAlertSnsTopicArn
     ParameterLabels:
+      ServerAmiParameterName:
+        default: SSM parameter with the AMI ID
       ServerAmiId:
-        default: AMI
+        default: AMI in place of that one (optional)
       ServerInstanceType:
         default: Instance type
       ServerInstanceEnabled:
@@ -165,13 +170,36 @@ Metadata:
         default: SNS topic for alerts (optional)
 
 Parameters:
-  ServerAmiId:
-    Type: AWS::EC2::Image::Id
+  # CloudFormation reads the SSM parameter again at every update, also when the
+  # name here stays the same. After a build, an update that is about something
+  # else therefore tries to replace the instance too, and fails, unless
+  # ServerAmiId names the running image.
+  ServerAmiParameterName:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /qdb/observability/server/ami-id
     Description: >-
-      ID of the monitoring server AMI built from this repository. Once the
-      stack has an instance, a new AMI takes two updates, see
-      ServerInstanceEnabled. [Type: AWS::EC2::Image::Id]
-      [Example: ami-xxxxxxxxxxxxxxxxx]
+      Name of the SSM parameter that holds the ID of the monitoring server AMI.
+      The default is the one that build.sh writes. Once the stack has an
+      instance, a new AMI takes two updates, see ServerInstanceEnabled. The
+      parameter must exist even when ServerAmiId is set or the instance is
+      disabled. Without a build in this account and region, name any AMI
+      parameter then, such as a public one below
+      /aws/service/ami-amazon-linux-latest/. Set the name back before the stack
+      runs an instance without ServerAmiId, or that instance is not a monitoring
+      server.
+      [Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>]
+      [Example: /qdb/observability/server/ami-id]
+
+  # A string, because the type for an AMI refuses an empty value.
+  ServerAmiId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(ami-([0-9a-f]{8}|[0-9a-f]{17}))?$"
+    ConstraintDescription: must be empty or an AMI ID
+    Description: >-
+      ID of a monitoring server AMI built from this repository, to use that one
+      and not the last one built. Leave empty to take the ID from
+      ServerAmiParameterName. [Type: String] [Example: ami-xxxxxxxxxxxxxxxxx]
 
   ServerInstanceType:
     Type: String
@@ -443,6 +471,7 @@ Rules:
 
 Conditions:
   IsInstanceEnabled: !Equals [!Ref ServerInstanceEnabled, "true"]
+  HasAmiId: !Not [!Equals [!Ref ServerAmiId, ""]]
   HasPrivateIp: !Not [!Equals [!Ref ServerPrivateIp, ""]]
   HasDnsName: !Not [!Equals [!Ref ServerDnsName, ""]]
   HasUiIngressCidr: !Not [!Equals [!Ref ServerUiIngressCidr, ""]]
@@ -946,7 +975,7 @@ Resources:
     # terminated, see ServerDataVolumeAttachment.
     DependsOn: ServerDataVolume
     Properties:
-      ImageId: !Ref ServerAmiId
+      ImageId: !If [HasAmiId, !Ref ServerAmiId, !Ref ServerAmiParameterName]
       InstanceType: !Ref ServerInstanceType
       IamInstanceProfile: !Ref ServerInstanceProfile
       Monitoring: false
