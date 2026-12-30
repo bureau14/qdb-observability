@@ -1,8 +1,3 @@
-variable "region" {
-  type        = string
-  description = "AWS region to deploy into."
-}
-
 variable "name" {
   type        = string
   description = "Prefix of every Name tag, and the cluster label of the metrics and logs."
@@ -76,42 +71,42 @@ variable "instance_type" {
   description = "Instance type of every fixture instance. Its architecture must be that of the two images."
 }
 
-variable "monitoring_server_address" {
-  type        = string
-  description = "Address of the monitoring server: its private_ip output, or its dns_name when it has one."
+# The fixture does not use the last two. They are for a cluster that has
+# security group rules of its own, and are named here because OpenTofu warns
+# about a value that the type does not name.
+variable "ingest" {
+  type = object({
+    remote_write_url                = string
+    loki_push_url                   = string
+    ingest_client_security_group_id = string
+    push_secret_arn                 = string
+    push_policy_arn                 = string
+    server_address                  = optional(string)
+    security_group_id               = optional(string)
+  })
+  description = "Where and how to push: the ingest output of the monitoring server."
 
+  # The nodes send the token to both URLs, so both must be of one server.
   validation {
-    condition     = can(regex("^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$", var.monitoring_server_address))
-    error_message = "The monitoring_server_address must be an IPv4 address or a DNS name, without a scheme and a port."
+    condition = (
+      can(regex("^https://[a-zA-Z0-9.-]+:8443/api/v1/push$", var.ingest.remote_write_url)) &&
+      try(var.ingest.loki_push_url == replace(var.ingest.remote_write_url, ":8443/", ":8443/loki/"), false)
+    )
+    error_message = "The remote_write_url and the loki_push_url in ingest must be https://<host>:8443/api/v1/push and https://<host>:8443/loki/api/v1/push, with the same host."
   }
-}
-
-variable "push_secret_arn" {
-  type        = string
-  description = "ARN of the secret with the push token and the CA of the monitoring server, its push_secret_arn output."
 
   validation {
-    condition     = can(regex("^arn:[a-z0-9-]+:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$", var.push_secret_arn))
-    error_message = "The push_secret_arn must be the ARN of a Secrets Manager secret."
+    condition     = can(regex("^sg-[0-9a-f]+$", var.ingest.ingest_client_security_group_id))
+    error_message = "The ingest_client_security_group_id in ingest must be the ID of a security group, sg- and hexadecimal digits."
   }
-}
-
-variable "push_policy_arn" {
-  type        = string
-  description = "ARN of the IAM policy that allows reading that secret, the push_policy_arn output of the monitoring server."
 
   validation {
-    condition     = can(regex("^arn:[a-z0-9-]+:iam::[0-9]{12}:policy/.+$", var.push_policy_arn))
-    error_message = "The push_policy_arn must be the ARN of an IAM policy."
+    condition     = can(regex("^arn:[a-z0-9-]+:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$", var.ingest.push_secret_arn))
+    error_message = "The push_secret_arn in ingest must be the ARN of a Secrets Manager secret."
   }
-}
-
-variable "ingest_client_security_group_id" {
-  type        = string
-  description = "ID of the security group whose members may push to the monitoring server, its ingest_client_security_group_id output."
 
   validation {
-    condition     = can(regex("^sg-[0-9a-f]+$", var.ingest_client_security_group_id))
-    error_message = "The ingest_client_security_group_id must be the ID of a security group, sg- and hexadecimal digits."
+    condition     = can(regex("^arn:[a-z0-9-]+:iam::[0-9]{12}:policy/.+$", var.ingest.push_policy_arn))
+    error_message = "The push_policy_arn in ingest must be the ARN of an IAM policy."
   }
 }

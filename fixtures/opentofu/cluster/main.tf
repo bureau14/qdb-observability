@@ -17,10 +17,12 @@ locals {
   cluster_uri    = "qdb://${join(",", [for a in local.node_addresses : "${a}:2836"])}"
 
   # The settings of the node component of qdb-observability. This file is all
-  # that a deployment hands to it.
+  # that a deployment hands to it. With the two URLs of the server it needs no
+  # QDB_OBS_SERVER, from which it would make them.
   node_env = <<-EOT
-    QDB_OBS_SERVER=${var.monitoring_server_address}
-    QDB_OBS_PUSH_SECRET_ID=${var.push_secret_arn}
+    QDB_OBS_REMOTE_WRITE_URL=${var.ingest.remote_write_url}
+    QDB_OBS_LOKI_URL=${var.ingest.loki_push_url}
+    QDB_OBS_PUSH_SECRET_ID=${var.ingest.push_secret_arn}
     QDB_OBS_CLUSTER=${var.name}
   EOT
 }
@@ -189,7 +191,7 @@ resource "aws_iam_role_policy_attachment" "push" {
   for_each = local.role_policies
 
   role       = aws_iam_role.fixture[each.key].name
-  policy_arn = var.push_policy_arn
+  policy_arn = var.ingest.push_policy_arn
 }
 
 resource "aws_iam_instance_profile" "fixture" {
@@ -210,7 +212,7 @@ resource "aws_network_interface" "node" {
 
   description     = "QuasarDB observability fixture node ${count.index + 1}"
   subnet_id       = var.subnet_id
-  security_groups = [aws_security_group.cluster.id, var.ingest_client_security_group_id]
+  security_groups = [aws_security_group.cluster.id, var.ingest.ingest_client_security_group_id]
 
   tags = merge(var.tags, { Name = local.node_names[count.index] })
 }
@@ -275,7 +277,7 @@ resource "aws_instance" "node" {
 resource "aws_network_interface" "rest" {
   description     = "QuasarDB observability fixture REST instance"
   subnet_id       = var.subnet_id
-  security_groups = [aws_security_group.cluster.id, var.ingest_client_security_group_id]
+  security_groups = [aws_security_group.cluster.id, var.ingest.ingest_client_security_group_id]
 
   tags = merge(var.tags, { Name = local.rest_name })
 }

@@ -62,9 +62,9 @@
 #   tags, because their CloudFormation types take none. CloudFormation adds aws:cloudformation:
 #   tags of its own to the other resources.
 # - The root volume gets the tags of the instance at creation only.
-# - The ingest clients group has an egress rule to the loopback range in
-#   place of no egress rule, and the egress rule of the server group is
-#   inline.
+# - The egress rule of the server group is inline.
+# - An output cannot be an object. Every output but InstanceId is exported
+#   instead, see Outputs. Terraform has the output "ingest" for a cluster.
 # - The attachment of the data volume is retained when the instance goes,
 #   see ServerDataVolumeAttachment. Terraform stops the instance and detaches
 #   the volume.
@@ -511,19 +511,20 @@ Resources:
 
   # Membership opens the way to the push port, and to nothing else. A push also
   # needs the token of the push secret, see ServerPushPolicy.
-  # Attaching the group to a QuasarDB node opens nothing on that node.
-  # The loopback rule stands for "no egress". Without any egress rule here the
-  # group would keep EC2's allow-all default and widen the egress of every node
-  # that carries it. Terraform can create the group empty.
+  # Attaching the group to a QuasarDB node opens nothing on that node, and lets
+  # the node out to that one port of the server. The rule is inline, because it
+  # then also replaces EC2's allow-all default, see above.
   ServerIngestClientSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupDescription: Clients that may push metrics and logs to the QuasarDB monitoring server
       VpcId: !Ref ServerVpcId
       SecurityGroupEgress:
-        - Description: No egress, replaces the allow-all default
-          IpProtocol: "-1"
-          CidrIp: 127.0.0.1/32
+        - Description: Ingestion
+          IpProtocol: tcp
+          FromPort: 8443
+          ToPort: 8443
+          DestinationSecurityGroupId: !GetAtt ServerSecurityGroup.GroupId
       Tags:
         - Key: Name
           Value: !Sub "${AWS::StackName}-ingest-clients"
@@ -1046,6 +1047,9 @@ Resources:
       InstanceId: !Ref ServerInstance
       VolumeId: !Ref ServerDataVolume
 
+# The stack of a cluster imports what it needs as "<stack name>-<output>".
+# While a stack imports a value, CloudFormation refuses to change or remove it.
+# InstanceId has no export, because every new image changes it.
 Outputs:
   InstanceId:
     Condition: IsInstanceEnabled
@@ -1055,57 +1059,89 @@ Outputs:
   PrivateIp:
     Description: Private IP address of the server, which survives an instance replacement.
     Value: !GetAtt ServerNetworkInterface.PrimaryPrivateIpAddress
+    Export:
+      Name: !Sub "${AWS::StackName}-PrivateIp"
+
+  ServerAddress:
+    Description: DNS name of the server, or its private IP address when it has none.
+    Value: !If [HasDnsName, !Ref ServerDnsName, !GetAtt ServerNetworkInterface.PrimaryPrivateIpAddress]
+    Export:
+      Name: !Sub "${AWS::StackName}-ServerAddress"
 
   GrafanaUrl:
     Description: URL of the Grafana UI.
     Value: !Sub
       - "https://${Host}"
       - Host: !If [HasDnsName, !Ref ServerDnsName, !GetAtt ServerNetworkInterface.PrimaryPrivateIpAddress]
+    Export:
+      Name: !Sub "${AWS::StackName}-GrafanaUrl"
 
   RemoteWriteUrl:
     Description: URL to which the nodes push metrics with Prometheus remote write.
     Value: !Sub
       - "https://${Host}:8443/api/v1/push"
       - Host: !If [HasDnsName, !Ref ServerDnsName, !GetAtt ServerNetworkInterface.PrimaryPrivateIpAddress]
+    Export:
+      Name: !Sub "${AWS::StackName}-RemoteWriteUrl"
 
   LokiPushUrl:
     Description: URL to which the nodes push logs with the Loki push API.
     Value: !Sub
       - "https://${Host}:8443/loki/api/v1/push"
       - Host: !If [HasDnsName, !Ref ServerDnsName, !GetAtt ServerNetworkInterface.PrimaryPrivateIpAddress]
+    Export:
+      Name: !Sub "${AWS::StackName}-LokiPushUrl"
 
   SecurityGroupId:
     Description: ID of the security group of the server.
     Value: !GetAtt ServerSecurityGroup.GroupId
+    Export:
+      Name: !Sub "${AWS::StackName}-SecurityGroupId"
 
   IngestClientSecurityGroupId:
     Description: ID of the security group to attach to every node that pushes metrics and logs.
     Value: !GetAtt ServerIngestClientSecurityGroup.GroupId
+    Export:
+      Name: !Sub "${AWS::StackName}-IngestClientSecurityGroupId"
 
   AdminSecretArn:
     Description: ARN of the Secrets Manager secret that holds the Grafana admin password after the first boot.
     Value: !Ref ServerAdminSecret
+    Export:
+      Name: !Sub "${AWS::StackName}-AdminSecretArn"
 
   TlsSecretArn:
     Description: ARN of the Secrets Manager secret that holds the server's own CA, or the certificate that the operator puts there.
     Value: !Ref ServerTlsSecret
+    Export:
+      Name: !Sub "${AWS::StackName}-TlsSecretArn"
 
   PushSecretArn:
     Description: ARN of the Secrets Manager secret that holds the push token and the CA certificate, for the settings of every node that pushes.
     Value: !Ref ServerPushSecret
+    Export:
+      Name: !Sub "${AWS::StackName}-PushSecretArn"
 
   PushPolicyArn:
     Description: ARN of the IAM policy to attach to the role of every node that pushes. It allows reading the push secret.
     Value: !Ref ServerPushPolicy
+    Export:
+      Name: !Sub "${AWS::StackName}-PushPolicyArn"
 
   DataVolumeId:
     Description: ID of the volume with Grafana's database and the newest metrics and logs.
     Value: !Ref ServerDataVolume
+    Export:
+      Name: !Sub "${AWS::StackName}-DataVolumeId"
 
   BucketName:
     Description: Name of the S3 bucket for metrics and logs, created or passed in.
     Value: !If [CreatesBucket, !Ref ServerBucket, !Ref ServerBucketName]
+    Export:
+      Name: !Sub "${AWS::StackName}-BucketName"
 
   IamRoleName:
     Description: Name of the IAM role of the server.
     Value: !Ref ServerRole
+    Export:
+      Name: !Sub "${AWS::StackName}-IamRoleName"
