@@ -1,0 +1,12 @@
+# Installed as /etc/grafana/provisioning/alerting/notifications.yaml by
+# server-configure when no SNS topic is set. It takes back what
+# notifications-sns.yaml provisioned at an earlier start, so that removing
+# the topic from the deployment stops the notifications.
+apiVersion: 1
+
+resetPolicies:
+  - 1
+
+deleteContactPoints:
+  - orgId: 1
+    uid: qdb-observability-sns

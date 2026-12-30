@@ -28,6 +28,63 @@ This is a prototype. It runs on Debian 13 and has been tested with QuasarDB
 Every node pushes. The server knows no node, opens no connection to a node
 and holds no QuasarDB credential.
 
+## Requirements
+
+- Packer, OpenTofu or Terraform 1.6 or newer with the AWS provider 6.10 or
+  newer, and the AWS CLI v2 with its Session Manager plugin. Python 3.9 or
+  newer for the checks in `verify/`. Tested with Packer 1.16, OpenTofu 1.13 and
+  Terraform 1.7.
+- AWS credentials in the environment, for example `AWS_PROFILE`. The `aws`
+  commands below act in the region of the AWS CLI, which must be the region
+  of the deployment: check `AWS_REGION` and `AWS_DEFAULT_REGION`.
+- An existing VPC with a private subnet. What the subnet has to reach
+  differs:
+  - The image build downloads packages from the Debian mirrors,
+    `apt.grafana.com`, `github.com` and `s3.amazonaws.com`, so it needs a
+    route to the internet, for example a NAT gateway.
+  - The running server downloads nothing. It calls Secrets Manager and
+    Systems Manager, and SNS when an alert topic is set. A route to the
+    internet or VPC endpoints for these services will do.
+- For notifications, a standard SNS topic. A FIFO topic does not work.
+- A machine that can reach the private subnet, for the image build and for
+  the browser that opens Grafana: a VPN, or a host inside the VPC.
+
+Account-specific values (VPC, subnet, AMI ids) go into local variable files
+that git ignores. Each directory has an `.example` file to copy.
+
+## Build the server image
+
+```
+cd packer/monitoring-server
+cp local.auto.pkrvars.hcl.example local.auto.pkrvars.hcl   # then edit
+packer init .
+packer validate .
+packer build .
+```
+
+The file needs four values: `region`, `vpc_id`, `subnet_id`, and
+`ssh_source_cidrs`, the address ranges that Packer connects from. Use the
+`/32` of the machine that runs Packer, or else the narrowest range that it
+connects from, such as that of your VPN. An empty list, a malformed range
+and a range that covers every address are refused. With a valid range that
+does not contain your address the build ends in an SSH timeout.
+
+The AWS credentials need the permissions that the Packer documentation
+lists for its
+[Amazon plugin](https://developer.hashicorp.com/packer/integrations/hashicorp/amazon).
+
+Every build takes the newest Debian 13 image and current Debian packages.
+Set `source_ami` to start from one certain Debian image instead.
+
+The build takes about 20 minutes, most of it the snapshot. The image is
+named `QuasarDB-Monitoring-Server-<YYYYMMDDhhmmss>`; its id is printed at
+the end and written to `packer-manifest.json`.
+
+The image holds Grafana, Prometheus (the long-term support release), Loki
+and Grafana Alloy at the versions set in `monitoring-server.pkr.hcl`,
+together with the datasources, dashboards and alert rules under `files/`.
+`-var architecture=amd64` builds for x86. Only arm64 has been tested.
+
 ## Make a QuasarDB node observable
 
 Two things: install the node component when the node's image is built, and
@@ -328,3 +385,41 @@ The two ingestion ports have no authentication and also serve the query
 APIs of Prometheus and Loki and their operational endpoints. Whoever may
 push can also read every metric and log line, and can make Loki flush or
 restart.
+
+### Limits of the server
+
+Whoever may push to Prometheus and Loki can also:
+
+- read all metrics and logs, and the configuration of both services;
+- push under the name of another node;
+- stop Loki through `/ingester/shutdown`, after which systemd starts it
+  again, and make it write its buffers to disk through `/flush`.
+
+It cannot delete what is stored: the delete API of Loki is disabled, and the
+admin API of Prometheus is off by default.
+
+Prometheus is made to scrape, and its documentation advises against its
+remote-write receiver as a general way to collect metrics. Here the
+receiver takes the metrics of one cluster's nodes, which is a low volume.
+Do not use this server for much more than that.
+
+What arrives late or is too large is lost in these cases, also when the
+node still has it:
+
+| Limit                                                            | Set in           |
+| ---------------------------------------------------------------- | ---------------- |
+| A sample more than three hours older than the newest one         | `prometheus.yml` |
+| A log line older than seven days                                 | `config.yml`     |
+| A log line over an hour older than the newest one of its stream  | default of Loki  |
+| The part of a log line above 256 KB, which is cut off and marked | `config.yml`     |
+
+Prometheus deletes its oldest metrics before their retention ends when it
+fills half of the data volume. Loki limits its logs by age only, so the
+volume must be large enough for them.
+
+### Versions
+
+Grafana 13.4.1, Loki 3.7.11 and Alloy 1.23.0 come from the Grafana package
+repository. Prometheus 3.13.7, the long-term support line, comes from its
+release archive, checked against a SHA-256 that is pinned in the Packer
+template.

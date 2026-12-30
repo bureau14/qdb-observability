@@ -1,0 +1,18 @@
+[Unit]
+Description=Limit the instance metadata service to root and Grafana
+Documentation=https://github.com/bureau14/qdb-observability
+# Before any network, like nftables.service of Debian, so that no service
+# runs without the rule.
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /usr/local/share/qdb-observability/nftables/instance-metadata.nft
+ExecStop=/usr/sbin/nft delete table inet qdb_observability
+
+[Install]
+WantedBy=sysinit.target

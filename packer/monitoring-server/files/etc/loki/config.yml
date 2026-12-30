@@ -1,0 +1,80 @@
+# Loki as a single process that stores on the data volume.
+# ${QDB_OBS_LOGS_RETENTION} comes from the environment that server-configure
+# writes; loki.service runs with -config.expand-env=true.
+
+auth_enabled: false
+
+server:
+  http_listen_address: 0.0.0.0
+  http_listen_port: 3100
+  # Only this process talks gRPC to itself.
+  grpc_listen_address: 127.0.0.1
+  grpc_listen_port: 9096
+  log_level: warn
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /var/lib/observability/loki
+  storage:
+    filesystem:
+      chunks_directory: /var/lib/observability/loki/chunks
+      rules_directory: /var/lib/observability/loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+ingester:
+  wal:
+    # How much memory the replay after a crash may use before it writes to
+    # disk. The default of 4 GB is all the memory of the default instance.
+    replay_memory_ceiling: 1GB
+
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+compactor:
+  working_directory: /var/lib/observability/loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+limits_config:
+  retention_period: ${QDB_OBS_LOGS_RETENTION}
+  # The push port has no authentication: whoever may push must not be able to
+  # delete the logs of others. Retention works without the delete API.
+  deletion_mode: disabled
+  # What Loki does not store, whatever a node sends:
+  # - lines older than a week. A node that starts shipping an existing log
+  #   file sends its old lines too.
+  # - lines more than an hour older than the newest line of the same stream
+  #   (half of ingester.max_chunk_age). A node that was cut off is not
+  #   affected: it sends its streams in order, and they are its own.
+  reject_old_samples: true
+  reject_old_samples_max_age: 168h
+  # A longer line, such as an option dump of RocksDB, is cut off and marked.
+  # The default is to drop it.
+  max_line_size: 256KB
+  max_line_size_truncate: true
+  max_line_size_truncate_identifier: " [cut off by Loki]"
+  volume_enabled: true
+  allow_structured_metadata: true
+  # The streams are told apart by cluster, host and source. Loki would
+  # otherwise add a service_name label of its own to every stream.
+  discover_service_name: []
+
+query_range:
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 100
+
+analytics:
+  reporting_enabled: false

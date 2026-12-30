@@ -1,0 +1,60 @@
+// Loaded on the monitoring server only: the metrics and the journal of
+// Prometheus, Loki and Grafana themselves. Uses the destinations that
+// base.alloy of the node component defines.
+
+// The cluster is set on the targets, as in base.alloy: a label of that name
+// in what a service exposes must not replace it.
+prometheus.scrape "monitoring" {
+  targets = [
+    {__address__ = "127.0.0.1:9090", job = "prometheus", instance = sys.env("QDB_OBS_HOST"), cluster = sys.env("QDB_OBS_CLUSTER")},
+    {__address__ = "127.0.0.1:3100", job = "loki", instance = sys.env("QDB_OBS_HOST"), cluster = sys.env("QDB_OBS_CLUSTER")},
+    {__address__ = "127.0.0.1:3000", job = "grafana", instance = sys.env("QDB_OBS_HOST"), cluster = sys.env("QDB_OBS_CLUSTER")},
+  ]
+  scrape_interval = "30s"
+  forward_to      = [prometheus.remote_write.server.receiver]
+}
+
+loki.relabel "monitoring" {
+  forward_to = []
+
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+}
+
+loki.source.journal "monitoring" {
+  // Several matches on one field mean any of them.
+  matches       = "_SYSTEMD_UNIT=prometheus.service _SYSTEMD_UNIT=loki.service _SYSTEMD_UNIT=grafana-server.service _SYSTEMD_UNIT=qdb-observability-server.service _SYSTEMD_UNIT=qdb-observability-grafana.service _SYSTEMD_UNIT=qdb-observability-grafana-password.service"
+  max_age       = "12h"
+  labels        = {source = "monitoring"}
+  relabel_rules = loki.relabel.monitoring.rules
+  forward_to    = [loki.process.monitoring.receiver]
+}
+
+// All three services log key=value pairs with a level among them.
+loki.process "monitoring" {
+  forward_to = [loki.write.server.receiver]
+
+  stage.logfmt {
+    mapping = {
+      level = "",
+    }
+  }
+
+  stage.template {
+    source   = "level"
+    template = `{{ if .Value }}{{ $l := ToLower .Value }}{{ if eq $l "warn" }}warning{{ else }}{{ $l }}{{ end }}{{ else }}unknown{{ end }}`
+  }
+
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+
+  // The journal source adds the name of its component as a job.
+  stage.label_drop {
+    values = ["job"]
+  }
+}
