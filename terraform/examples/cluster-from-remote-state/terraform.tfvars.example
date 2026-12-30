@@ -1,0 +1,21 @@
+# Copy to terraform.tfvars, which git ignores, and fill in your own values.
+# The module rejects the placeholders below.
+#
+# Nothing here is about the server: main.tf reads that from its state.
+
+# The region and the VPC of the server.
+region = "us-east-1"
+vpc_id = "vpc-xxxxxxxxxxxxxxxxx"
+
+subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
+
+# Images built from fixtures/packer/qdbd and fixtures/packer/qdb-rest.
+qdbd_ami_id = "ami-xxxxxxxxxxxxxxxxx"
+rest_ami_id = "ami-xxxxxxxxxxxxxxxxx"
+
+# The default. Each cluster of a server needs a name of its own.
+# name = "qdb-fixture"
+
+tags = {
+  Environment = "example"
+}

@@ -1,0 +1,29 @@
+# Copy to terraform.tfvars, which git ignores, and fill in your own values.
+# The modules reject the placeholders below.
+
+region = "us-east-1"
+
+vpc_id    = "vpc-xxxxxxxxxxxxxxxxx"
+subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
+
+# Who may open Grafana. Without one of these three, nobody can. Name the
+# narrowest source that works, and never 0.0.0.0/0.
+# ui_ingress_cidr              = "10.0.0.10/32"
+# ui_ingress_prefix_list_id    = "pl-xxxxxxxxxxxxxxxxx"
+# ui_ingress_security_group_id = "sg-xxxxxxxxxxxxxxxxx"
+
+# Images built from fixtures/packer/qdbd and fixtures/packer/qdb-rest. The
+# server needs no image here: it runs the last one that build.sh built.
+qdbd_ami_id = "ami-xxxxxxxxxxxxxxxxx"
+rest_ami_id = "ami-xxxxxxxxxxxxxxxxx"
+
+# The rest shows the defaults. Do not change a name after the first apply.
+# server_name  = "qdb-observability"
+# cluster_name = "qdb-fixture"
+
+# Set this to false before a removal, see main.tf.
+# instance_enabled = true
+
+tags = {
+  Environment = "example"
+}
