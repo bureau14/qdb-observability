@@ -54,9 +54,11 @@ install_prometheus() {
 }
 
 # install_file PATH
-# PATH is relative to files/ and to the root of the target filesystem.
+# PATH is relative to files/ and to the root of the target filesystem. A .sh
+# file in LIB is sourced by the commands beside it and is no command itself.
 install_file() {
   case "$1" in
+    "$LIB"/*.sh) mode=0644 ;;
     "$LIB"/*) mode=0755 ;;
     *) mode=0644 ;;
   esac
