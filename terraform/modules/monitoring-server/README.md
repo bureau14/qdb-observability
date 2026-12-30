@@ -34,7 +34,7 @@ newer. Set an upper bound for the provider in your root.
 | `instance_type`                 | `string`      | `"t4g.medium"` | Must have the architecture of the image                                                                                  |
 | `instance_enabled`              | `bool`        | `true`         | `false` removes the instance and keeps everything else                                                                   |
 | `root_volume_size_gb`           | `number`      | `16`           | At least the size of the root snapshot of the image                                                                      |
-| `data_volume_size_gb`           | `number`      | `50`           | Volume for the metrics, Grafana's database and the newest logs                                                           |
+| `data_volume_size_gb`           | `number`      | `50`           | Volume for Grafana's database and the newest metrics and logs                                                            |
 | `data_volume_iops`              | `number`      | `3000`         | From 3000 to 80000                                                                                                       |
 | `data_volume_throughput_mibps`  | `number`      | `125`          | From 125 to 2000                                                                                                         |
 | `bucket_name`                   | `string`      | `""`           | Existing bucket that no other running monitoring server uses. Empty creates one                                          |
@@ -58,9 +58,9 @@ value is known at plan time, and the server then waits for the bucket.
 
 ## Bucket
 
-The bucket holds the logs. The metrics are still on the data volume. The README
-of the repository says
-[what a bucket of your own needs](../../../README.md#the-bucket). A `destroy`
+The bucket holds the metrics and the logs. Those of the last hour or so are on
+the data volume only, until the server uploads them. The README of the
+repository says [what a bucket of your own needs](../../../README.md#the-bucket). A `destroy`
 fails while a bucket that the module created holds objects, so keep to the
 [order of a removal](../../../README.md#remove).
 
@@ -79,19 +79,19 @@ empty, and the server fills them at its first boot.
 
 ## Outputs
 
-| Name                              | Meaning                                                       |
-| --------------------------------- | ------------------------------------------------------------- |
-| `instance_id`                     | The instance, null while it is disabled                       |
-| `private_ip`                      | The address of the server                                     |
-| `grafana_url`                     | Where Grafana answers                                         |
-| `remote_write_url`                | Where nodes push metrics                                      |
-| `loki_push_url`                   | Where nodes push logs                                         |
-| `security_group_id`               | The group of the server                                       |
-| `ingest_client_security_group_id` | The group whose members reach the push port                   |
-| `admin_secret_arn`                | The secret with the Grafana admin password                    |
-| `tls_secret_arn`                  | The secret with the server's own CA, or with your certificate |
-| `push_secret_arn`                 | The secret with the push token and the CA certificate         |
-| `push_policy_arn`                 | The policy that lets a node read that secret                  |
-| `data_volume_id`                  | The volume with the metrics and Grafana's database            |
-| `bucket_name`                     | The bucket, created or passed in                              |
-| `iam_role_name`                   | The role of the instance                                      |
+| Name                              | Meaning                                                            |
+| --------------------------------- | ------------------------------------------------------------------ |
+| `instance_id`                     | The instance, null while it is disabled                            |
+| `private_ip`                      | The address of the server                                          |
+| `grafana_url`                     | Where Grafana answers                                              |
+| `remote_write_url`                | Where nodes push metrics                                           |
+| `loki_push_url`                   | Where nodes push logs                                              |
+| `security_group_id`               | The group of the server                                            |
+| `ingest_client_security_group_id` | The group whose members reach the push port                        |
+| `admin_secret_arn`                | The secret with the Grafana admin password                         |
+| `tls_secret_arn`                  | The secret with the server's own CA, or with your certificate      |
+| `push_secret_arn`                 | The secret with the push token and the CA certificate              |
+| `push_policy_arn`                 | The policy that lets a node read that secret                       |
+| `data_volume_id`                  | The volume with Grafana's database and the newest metrics and logs |
+| `bucket_name`                     | The bucket, created or passed in                                   |
+| `iam_role_name`                   | The role of the instance                                           |

@@ -1,16 +1,14 @@
 #!/bin/bash
-# Installs the monitoring server: nginx, Prometheus, Loki, Grafana, the node
+# Installs the monitoring server: nginx, Mimir, Loki, Grafana, the node
 # component for the server's own metrics and logs, and the files/ tree.
 # Enables the services and starts none of them: they need the settings and
 # the data volume that only a deployment provides.
 #
-# Environment: DEB_ARCH, GRAFANA_VERSION, LOKI_VERSION, PROMETHEUS_VERSION,
-# PROMETHEUS_SHA256, ALLOY_VERSION.
+# Environment: GRAFANA_VERSION, MIMIR_VERSION, LOKI_VERSION, ALLOY_VERSION.
 
 set -euo pipefail
 
-: "${DEB_ARCH:?}" "${GRAFANA_VERSION:?}" "${LOKI_VERSION:?}"
-: "${PROMETHEUS_VERSION:?}" "${PROMETHEUS_SHA256:?}" "${ALLOY_VERSION:?}"
+: "${GRAFANA_VERSION:?}" "${MIMIR_VERSION:?}" "${LOKI_VERSION:?}" "${ALLOY_VERSION:?}"
 
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_SUSPEND=1
@@ -29,32 +27,28 @@ install_packages() {
   systemctl disable --now nginx.service
 }
 
-# Also adds the Grafana package repository, which install_grafana_and_loki
+# Also adds the Grafana package repository, which install_grafana_and_stores
 # takes its packages from.
 install_node_component() {
   bash "$BUILD_DIR/node/install.sh" --alloy-version "$ALLOY_VERSION"
 }
 
-install_grafana_and_loki() {
-  # The Loki package keeps a user that exists. The one that it makes itself
-  # has no group of its own.
-  useradd --system --user-group --no-create-home --shell /usr/sbin/nologin loki
-  apt-get install -y -q "grafana=$GRAFANA_VERSION" "loki=$LOKI_VERSION"
-  # The Loki package starts Loki at once, with storage under /tmp.
-  systemctl stop loki.service
-  rm -rf /tmp/loki
+# make_store_user NAME
+# The packages of the stores keep a user that exists. The one that the Loki
+# package makes itself has no group of its own, and that of the Mimir package
+# has a home directory, which nothing here uses.
+make_store_user() {
+  useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$1"
 }
 
-install_prometheus() {
-  n="prometheus-$PROMETHEUS_VERSION.linux-$DEB_ARCH"
-  d=$(mktemp -d)
-  curl -fsSL -o "$d/$n.tar.gz" \
-    "https://github.com/prometheus/prometheus/releases/download/v$PROMETHEUS_VERSION/$n.tar.gz"
-  echo "$PROMETHEUS_SHA256  $d/$n.tar.gz" | sha256sum --check --quiet
-  tar -xzf "$d/$n.tar.gz" -C "$d"
-  install -o root -g root -m 0755 "$d/$n/prometheus" "$d/$n/promtool" /usr/local/bin/
-  rm -rf "$d"
-  useradd --system --no-create-home --shell /usr/sbin/nologin prometheus
+install_grafana_and_stores() {
+  make_store_user mimir
+  make_store_user loki
+  apt-get install -y -q "grafana=$GRAFANA_VERSION" "mimir=$MIMIR_VERSION" "loki=$LOKI_VERSION"
+  # Both packages start their service at once: Loki with storage under /tmp,
+  # Mimir in the home directory that its user does not have, so it fails.
+  systemctl stop mimir.service loki.service
+  rm -rf /tmp/loki
 }
 
 # install_file PATH
@@ -90,18 +84,28 @@ check_metadata_rule() {
   nft --check --file "/$SHARE/nftables/instance-metadata.nft"
 }
 
+# With -modules Mimir reads and checks its configuration and exits before it
+# starts. A setting that this version does not know or does not accept fails
+# the build here, and not every start of a deployed server. The values are
+# stand-ins for the ones that server-configure writes.
+check_mimir_configuration() {
+  QDB_OBS_STORES=/var/lib/observability/stores QDB_OBS_BUCKET=bucket \
+    QDB_OBS_REGION=us-east-1 QDB_OBS_METRICS_RETENTION=30d \
+    /usr/local/bin/mimir -config.file=/etc/mimir/config.yml -config.expand-env=true -modules >/dev/null
+}
+
 enable_services() {
   systemctl daemon-reload
   systemctl enable qdb-observability-metadata-access.service
-  systemctl enable qdb-observability-server.service prometheus.service loki.service grafana-server.service
+  systemctl enable qdb-observability-server.service mimir.service loki.service grafana-server.service
   systemctl enable qdb-observability-tls.service qdb-observability-tls.timer
 }
 
 install_packages
 install_node_component
-install_grafana_and_loki
-install_prometheus
+install_grafana_and_stores
 install_files
 install_device_timeout
 check_metadata_rule
+check_mimir_configuration
 enable_services
