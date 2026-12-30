@@ -53,8 +53,8 @@ secrets_manager() {
 
 # reason_of_failure FILE
 # Names what went wrong in the error output of the AWS CLI. The journal goes
-# to Loki, where everybody who may push can read it, so the output itself is
-# never logged.
+# to Loki, where everybody who can sign in to Grafana can read it, so the
+# output itself is never logged.
 reason_of_failure() {
   code=$(sed -n 's/.*An error occurred (\([A-Za-z0-9.]*\)).*/\1/p' "$1" | head -n 1)
   if [ -n "$code" ]; then

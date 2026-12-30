@@ -1,0 +1,431 @@
+#!/bin/sh
+# Makes the files that nginx reads: the certificate of the server with its
+# key, and the tokens that a push may carry.
+#
+#   server-tls apply          at every boot and every day, from its unit
+#   server-tls rotate-push    by an operator: a new push token
+#   server-tls rotate-ca      by an operator: a new CA of the server's own
+#
+# Two secrets, both created empty by the deployment, hold what must outlive
+# the instance. Each is a JSON object of texts:
+#
+#   the TLS secret     {"ca_certificate", "ca_private_key"}, which the first
+#                      boot fills, or the certificate of the operator:
+#                      {"certificate", "private_key", "ca_certificate"}, the
+#                      last one only when a private CA signed it
+#   the push secret    {"token", "ca"}, which the first boot fills. The nodes
+#                      read it: the token to send and the CA to trust, empty
+#                      for a certificate of a public CA
+#
+# Only the unit applies and has nginx load the result. The rotate commands
+# write a secret and start the unit.
+
+set -eu
+
+# SETTINGS, warn, die, setting and the functions for secrets.
+. /usr/local/lib/qdb-observability/secrets.sh
+
+RUN=/run/qdb-observability
+TLS=$RUN/tls
+UNIT=qdb-observability-tls.service
+CA_DAYS=3650
+# Browsers refuse a server certificate that is valid for more than 825 days,
+# also one of a private CA. A new one is made every day.
+SERVER_DAYS=397
+# A certificate of the operator that ends sooner is reported.
+WARN_DAYS=21
+
+# --- JSON values -----------------------------------------------------------------
+
+# field NAME
+# Prints a text field of the JSON object on standard input, and nothing when
+# the object has no such field. Names the problem and never the value.
+field() {
+  python3 -c '
+import json, sys
+try:
+    value = json.load(sys.stdin)
+except ValueError:
+    value = None
+if not isinstance(value, dict):
+    sys.exit("server-tls: the secret must hold a JSON object")
+text = value.get(sys.argv[1], "")
+if not isinstance(text, str):
+    sys.exit("server-tls: \"%s\" in the secret must be a text" % sys.argv[1])
+sys.stdout.write(text)
+' "$1"
+}
+
+# json_of NAME=FILE...
+# Prints a JSON object with the content of each file, so that no secret value
+# is on a command line.
+json_of() {
+  python3 -c '
+import json, sys
+
+def content(path):
+    with open(path, newline="") as f:
+        return f.read()
+
+pairs = (a.split("=", 1) for a in sys.argv[1:])
+json.dump({name: content(path) for name, path in pairs}, sys.stdout)
+' "$@"
+}
+
+# --- certificates ----------------------------------------------------------------
+#
+# Every function below works on files in $WORK, which only root can read.
+
+# new_certificate ARGUMENTS...
+# Makes a key and a certificate for it. Runs without the configuration of the
+# system, whose extensions would be added to those of the arguments.
+new_certificate() {
+  printf '[req]\ndistinguished_name = none\n[none]\n' |
+    openssl req -config /dev/stdin -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc "$@"
+}
+
+# Prints the value of a TLS secret with a new CA.
+new_ca() {
+  new_certificate -days "$CA_DAYS" -subj "/CN=QuasarDB observability CA" \
+    -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+    -addext "keyUsage=critical,keyCertSign,cRLSign" \
+    -keyout "$WORK/new-ca.key" -out "$WORK/new-ca.crt" &&
+    json_of ca_certificate="$WORK/new-ca.crt" ca_private_key="$WORK/new-ca.key"
+}
+
+# sign_server_certificate TLS_SECRET
+# A new key and certificate at every run, so there is no expiry to watch and
+# the key exists in memory only.
+sign_server_certificate() {
+  printf '%s' "$1" | field ca_private_key >"$WORK/ca.key"
+  [ -s "$WORK/ca.key" ] && [ -s "$WORK/ca.crt" ] ||
+    die "the TLS secret must hold ca_certificate and ca_private_key, or certificate and private_key"
+  new_certificate -CA "$WORK/ca.crt" -CAkey "$WORK/ca.key" \
+    -days "$SERVER_DAYS" -subj "/CN=monitoring-server" \
+    -addext "basicConstraints=critical,CA:FALSE" \
+    -addext "keyUsage=critical,digitalSignature" \
+    -addext "extendedKeyUsage=serverAuth" \
+    -addext "subjectAltName=IP:$address${dns_name:+,DNS:$dns_name}" \
+    -keyout "$WORK/server.key" -out "$WORK/server.crt" ||
+    die "cannot sign a certificate with ca_certificate and ca_private_key of the TLS secret"
+}
+
+# Loads both files as nginx does: the key must fit the first certificate, and
+# every certificate after that one must be readable too.
+certificate_fits_key() {
+  python3 -c '
+import ssl, sys
+try:
+    ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(*sys.argv[1:], password="")
+except (OSError, ValueError):
+    sys.exit(1)
+' "$WORK/server.crt" "$WORK/server.key"
+}
+
+# certificate_covers_server DIRECTORY
+# With a DNS name, every URL of the deployment has that name and not the
+# address. It must be a subject alternative name: Alloy and browsers ignore
+# the common name, which openssl accepts when there is no such name.
+certificate_covers_server() {
+  if [ -z "$dns_name" ]; then
+    openssl x509 -in "$1/server.crt" -noout -checkip "$address" 2>/dev/null | grep -q 'does match'
+    return
+  fi
+  openssl x509 -in "$1/server.crt" -noout -ext subjectAltName 2>/dev/null | grep -q 'DNS:' &&
+    openssl x509 -in "$1/server.crt" -noout -checkhost "$dns_name" | grep -q 'does match'
+}
+
+# certificate_is_trusted DIRECTORY
+# With a private CA only that one counts, as on a node. It can be one that
+# another CA signed: a node does not ask for the root behind it.
+certificate_is_trusted() {
+  crt=$1/server.crt
+  if [ -s "$1/ca.crt" ]; then set -- -no-CApath -no-CAstore -CAfile "$1/ca.crt"; else set --; fi
+  openssl verify "$@" -partial_chain -purpose sslserver -untrusted "$crt" "$crt" >/dev/null 2>&1
+}
+
+# refuse_or_warn MESSAGE
+# For a certificate that the nodes will not accept. It never takes the place
+# of a good one. When there is none, as at a boot, it is used all the same:
+# without a certificate nginx would not start, and nobody could open Grafana.
+refuse_or_warn() {
+  if certificate_covers_server "$TLS" && certificate_is_trusted "$TLS"; then
+    die "$1; the certificate in use stays"
+  fi
+  warn "$1"
+}
+
+# take_operator_certificate TLS_SECRET
+# A certificate that nginx cannot use is always refused.
+take_operator_certificate() {
+  printf '%s' "$1" | field private_key >"$WORK/server.key"
+  certificate_fits_key || die "certificate and private_key in the TLS secret do not belong together, or one of them cannot be read"
+  certificate_covers_server "$WORK" ||
+    refuse_or_warn "the certificate in the TLS secret has no subject alternative name for ${dns_name:-$address}"
+  certificate_is_trusted "$WORK" ||
+    refuse_or_warn "nodes will not trust the certificate in the TLS secret: it has expired, or ca_certificate there is not its CA"
+  # An alert rule looks for "the certificate in the TLS secret" in the journal.
+  openssl x509 -in "$WORK/server.crt" -noout -checkend $((WARN_DAYS * 86400)) >/dev/null ||
+    warn "the certificate in the TLS secret ends within $WARN_DAYS days, put a new one there"
+}
+
+# certificates_in FILE
+# Prints the certificates of the file and nothing for an empty file. Text
+# around them is left out: it can be a key without its header line. Fails when
+# a node cannot load them, or when there is a private key or another block.
+certificates_in() {
+  python3 -c '
+import re, ssl, sys
+CERTIFICATE = "-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\\s]+-----END CERTIFICATE-----"
+try:
+    with open(sys.argv[1]) as f:
+        text = f.read()
+    if not text:
+        sys.exit()
+    blocks = re.findall(CERTIFICATE, text)
+    if len(blocks) != text.count("-----BEGIN"):
+        sys.exit(1)
+    certificates = "".join(b + "\n" for b in blocks)
+    ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=certificates)
+except (OSError, ValueError):
+    sys.exit(1)
+sys.stdout.write(certificates)
+' "$1"
+}
+
+# Leaves server.crt, server.key and ca.crt in $WORK, from the TLS secret. The
+# last one is empty for a certificate of a public CA. It goes into the push
+# secret, which every node can read, so a key that was pasted into it must not
+# get that far.
+prepare_certificate() {
+  address=$(hostname -I | cut -d' ' -f1)
+  dns_name=$(setting QDB_OBS_DNS_NAME '')
+  tls_secret=$(fill_secret "$tls_secret_id" new_ca) || die "cannot read or fill the secret $tls_secret_id"
+
+  printf '%s' "$tls_secret" | field ca_certificate >"$WORK/ca-field" || die "cannot use the secret $tls_secret_id"
+  certificates_in "$WORK/ca-field" >"$WORK/ca.crt" ||
+    die "ca_certificate in the TLS secret must hold certificates in PEM form and no other PEM block, because every node can read it"
+  printf '%s' "$tls_secret" | field certificate >"$WORK/server.crt"
+  if [ -s "$WORK/server.crt" ]; then
+    take_operator_certificate "$tls_secret"
+  else
+    sign_server_certificate "$tls_secret"
+  fi
+}
+
+# --- the push secret -------------------------------------------------------------
+
+# An apply and a rotation both read the push secret and write it back. The
+# lock keeps the one from writing the old token over the new one of the other.
+# It ends with the process, or with unlock_push_secret.
+lock_push_secret() {
+  exec 9>"$RUN/push-secret.lock"
+  flock 9 || die "cannot lock the push secret"
+}
+
+unlock_push_secret() {
+  exec 9>&-
+}
+
+new_token() {
+  t=$(openssl rand -hex 32) || t=''
+  if [ "${#t}" -ne 64 ]; then
+    warn "cannot generate a token"
+    return 1
+  fi
+  printf '%s' "$t"
+}
+
+# Prints the first value of the push secret.
+new_push_secret() {
+  new_token >"$WORK/token" && json_of token="$WORK/token" ca="$WORK/ca.crt"
+}
+
+# token_in PUSH_SECRET
+# The token goes into the configuration of nginx, so nothing but hexadecimal
+# digits is let through. The rule is that of node-configure, so the server
+# never accepts a token that a node refuses to read.
+token_in() {
+  printf '%s' "$1" | python3 -c '
+import json, re, sys
+try:
+    secret = json.load(sys.stdin)
+except ValueError:
+    secret = None
+token = secret.get("token") if isinstance(secret, dict) else None
+if not isinstance(token, str) or not re.fullmatch("[0-9a-fA-F]{64}", token):
+    sys.exit("server-tls: the push secret must hold a JSON object with a \"token\" of 64 hexadecimal digits")
+print(token.lower())
+'
+}
+
+# has_ca PUSH_SECRET
+# Whether the secret gives the nodes the CA in $WORK/ca.crt. One without the
+# field "ca" does not, also when the CA is a public one and the file is empty:
+# a node refuses such a secret.
+has_ca() {
+  printf '%s' "$1" | python3 -c '
+import json, sys
+with open(sys.argv[1], newline="") as f:
+    sys.exit(json.load(sys.stdin).get("ca") != f.read())
+' "$WORK/ca.crt"
+}
+
+# publish_ca PUSH_SECRET
+# Gives the nodes the CA in $WORK/ca.crt, with the token that they have. A new
+# version is written only when the CA differs: the server accepts the tokens
+# of two versions, so a needless one would shut a node with an old token out.
+publish_ca() {
+  if has_ca "$1"; then return 0; fi
+  printf '%s' "$1" | field token >"$WORK/token"
+  json_of token="$WORK/token" ca="$WORK/ca.crt" >"$WORK/push.json"
+  write_secret "$push_secret_id" "$WORK/push.json" || die "cannot publish the CA in the secret $push_secret_id"
+  echo "server-tls: the push secret has the CA of the new certificate"
+}
+
+# accepted_tokens PUSH_SECRET
+# Prints the token of the current version and that of the previous one, which
+# a node uses until it has read the new one. Often both versions hold the
+# same token, and nginx refuses a map that names one twice.
+accepted_tokens() {
+  current=$(token_in "$1") || return 1
+  rc=0
+  previous=$(read_secret "$push_secret_id" AWSPREVIOUS) || rc=$?
+  case "$rc" in
+    0) previous=$(token_in "$previous") || previous=$current ;;
+    1) previous=$current ;;
+    *) return 1 ;;
+  esac
+  printf '%s\n' "$current" "$previous" | sort -u
+}
+
+# write_token_map PUSH_SECRET
+write_token_map() {
+  tokens=$(accepted_tokens "$1") || die "cannot use the secret $push_secret_id"
+  printf '%s\n' "$tokens" | sed 's/.*/"Bearer &" 1;/' >"$WORK/push-tokens.conf"
+}
+
+# --- apply -----------------------------------------------------------------------
+
+# place FILE
+# Replaces the file that nginx reads in one step. The master process reads it
+# as root.
+place() {
+  chmod 0600 "$WORK/$1"
+  mv -f "$WORK/$1" "$TLS/$1"
+}
+
+# The nodes are told of a CA before nginx uses its certificate, and nothing
+# that nginx reads is replaced before everything succeeded. The CA goes out
+# last: after it no call can fail and leave the nodes with a CA that nginx does
+# not use. The accepted tokens are then those from before a new CA.
+apply() {
+  prepare_certificate
+
+  lock_push_secret
+  push_secret=$(fill_secret "$push_secret_id" new_push_secret) ||
+    die "cannot read or fill the secret $push_secret_id"
+  write_token_map "$push_secret"
+  publish_ca "$push_secret"
+
+  # nginx does not read ca.crt. The next run judges the certificate by it.
+  place ca.crt
+  place server.key
+  place server.crt
+  place push-tokens.conf
+  echo "server-tls: certificate for $address${dns_name:+ and $dns_name}, $(wc -l <"$TLS/push-tokens.conf") accepted token(s)"
+}
+
+# --- rotation --------------------------------------------------------------------
+
+# A restart and not a start: when the unit happens to be running, a start
+# would wait for that run, which can have read the old secret.
+apply_through_unit() {
+  systemctl restart "$UNIT" || die "the new secret is stored but not in use, see: journalctl -u $UNIT"
+}
+
+# secret_holds SECRET_ID FILE [STAGE]
+secret_holds() {
+  [ "$(read_secret "$1" "${3:-}")" = "$(cat "$2")" ]
+}
+
+# Secrets Manager can answer with an old value for a moment after a write. The
+# unit would then apply that one, so a rotation first waits for its own, and
+# afterwards looks at what the unit made of it.
+STALE="the new secret is stored but not in use yet, run in a minute: systemctl restart $UNIT"
+
+push_rotation_is_visible() {
+  secret_holds "$push_secret_id" "$WORK/push.json" &&
+    secret_holds "$push_secret_id" "$WORK/previous-push.json" AWSPREVIOUS
+}
+
+# nginx_has_token FILE
+nginx_has_token() {
+  grep -qiFf "$1" "$TLS/push-tokens.conf"
+}
+
+# The unit takes no new token while it refuses what is in the TLS secret, but
+# the nodes would read the token and be shut out. So the same check comes
+# first, and ends the rotation before it writes anything. Its files are not used.
+rotate_push() {
+  prepare_certificate
+
+  lock_push_secret
+  push_secret=$(read_secret "$push_secret_id") || die "cannot read the secret $push_secret_id, or it has no value yet"
+  new_token >"$WORK/token"
+  printf '%s' "$push_secret" | field ca >"$WORK/ca.crt"
+  json_of token="$WORK/token" ca="$WORK/ca.crt" >"$WORK/push.json"
+  printf '%s' "$push_secret" >"$WORK/previous-push.json"
+  # A secret that somebody broke by hand has no token that could go on.
+  token_in "$push_secret" >"$WORK/previous-token" 2>/dev/null || cp "$WORK/token" "$WORK/previous-token"
+  write_secret "$push_secret_id" "$WORK/push.json" || die "cannot write the secret $push_secret_id"
+  try_for 60 push_rotation_is_visible || die "$STALE"
+  # The unit takes the lock itself.
+  unlock_push_secret
+  apply_through_unit
+  nginx_has_token "$WORK/token" && nginx_has_token "$WORK/previous-token" || die "$STALE"
+  echo "server-tls: the server accepts the new push token and the one before it"
+}
+
+# Also the way back from a certificate of the operator, which it replaces.
+rotate_ca() {
+  new_ca >"$WORK/tls.json"
+  write_secret "$tls_secret_id" "$WORK/tls.json" || die "cannot write the secret $tls_secret_id"
+  try_for 60 secret_holds "$tls_secret_id" "$WORK/tls.json" || die "$STALE"
+  apply_through_unit
+  cmp -s "$WORK/new-ca.crt" "$TLS/ca.crt" || die "$STALE"
+  echo "server-tls: the server has a new CA"
+}
+
+# --- main ------------------------------------------------------------------------
+
+# finish STATUS
+# Every failure leaves a line that starts with "server-tls: ", also that of a
+# command that only has a message of its own, and a timeout of the unit. An
+# alert rule looks for such lines in the journal.
+finish() {
+  rm -rf "$WORK"
+  [ "$1" -eq 0 ] || warn "stopped with exit status $1"
+}
+
+[ -r "$SETTINGS" ] || die "$SETTINGS is missing; the deployment writes it through cloud-init"
+tls_secret_id=$(setting QDB_OBS_TLS_SECRET_ID '')
+push_secret_id=$(setting QDB_OBS_PUSH_SECRET_ID '')
+[ -n "$tls_secret_id" ] || die "QDB_OBS_TLS_SECRET_ID is not set"
+[ -n "$push_secret_id" ] || die "QDB_OBS_PUSH_SECRET_ID is not set"
+
+WORK=''
+trap 'finish $?' EXIT
+# A POSIX shell need not run the EXIT trap when a signal ends it.
+trap 'exit 1' HUP INT TERM
+umask 077
+install -d -m 0755 "$RUN"
+install -d -m 0700 "$TLS"
+WORK=$(mktemp -d "$RUN/tls-work.XXXXXX")
+
+case "${1:-}" in
+  apply) apply ;;
+  rotate-push) rotate_push ;;
+  rotate-ca) rotate_ca ;;
+  *) die "usage: server-tls apply|rotate-push|rotate-ca" ;;
+esac

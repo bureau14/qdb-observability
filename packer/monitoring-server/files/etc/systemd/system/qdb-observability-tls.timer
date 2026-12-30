@@ -1,0 +1,11 @@
+[Unit]
+Description=Make a new server certificate and read the push tokens every day
+Documentation=https://github.com/bureau14/qdb-observability
+
+# The certificate is valid for 397 days, so a server that runs for years never
+# has an expired one, and one that the operator renewed is in use a day later.
+[Timer]
+OnCalendar=daily
+
+[Install]
+WantedBy=timers.target

@@ -10,17 +10,17 @@ output "private_ip" {
 
 output "grafana_url" {
   description = "URL of the Grafana UI."
-  value       = "http://${aws_network_interface.server.private_ip}:3000"
+  value       = "https://${local.server_host}"
 }
 
 output "remote_write_url" {
   description = "URL to which the nodes push metrics with Prometheus remote write."
-  value       = "http://${aws_network_interface.server.private_ip}:9090/api/v1/write"
+  value       = "https://${local.server_host}:8443/api/v1/push"
 }
 
 output "loki_push_url" {
   description = "URL to which the nodes push logs with the Loki push API."
-  value       = "http://${aws_network_interface.server.private_ip}:3100/loki/api/v1/push"
+  value       = "https://${local.server_host}:8443/loki/api/v1/push"
 }
 
 output "security_group_id" {
@@ -36,6 +36,21 @@ output "ingest_client_security_group_id" {
 output "admin_secret_arn" {
   description = "ARN of the Secrets Manager secret that holds the Grafana admin password after the first boot."
   value       = aws_secretsmanager_secret.grafana_admin.arn
+}
+
+output "tls_secret_arn" {
+  description = "ARN of the Secrets Manager secret that holds the server's own CA, or the certificate that the operator puts there."
+  value       = aws_secretsmanager_secret.tls.arn
+}
+
+output "push_secret_arn" {
+  description = "ARN of the Secrets Manager secret that holds the push token and the CA certificate, for the settings of every node that pushes."
+  value       = aws_secretsmanager_secret.push.arn
+}
+
+output "push_policy_arn" {
+  description = "ARN of the IAM policy to attach to the role of every node that pushes. It allows reading the push secret."
+  value       = aws_iam_policy.push.arn
 }
 
 output "data_volume_id" {

@@ -108,8 +108,10 @@ groups:
           description: >-
             Observed: {{ $values.A.Value }}, where 1 is reporting. The host reported during the last day, and now sends no
             host metrics or its agent cannot read them. The other alerts of this host follow from this one.
-            First check: is the instance running, and can it reach the monitoring server on port 9090?
-            Then run "systemctl status alloy" on it.
+            First check: is the instance running, and can it reach the monitoring server on port 8443?
+            Then run "systemctl status alloy" on it. When it runs, look at the journal of nginx on the monitoring
+            server: a line with may_push=0 is a request without a valid token,
+            and a push when its uri ends in /push.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -982,6 +984,50 @@ groups:
               expression: A
               conditions:
                 - evaluator: { type: lt, params: [1] }
+
+      # The first half is for a warning about the certificate, which comes once
+      # a day and counts for an hour. The second is for a unit that fails and
+      # tries again every half minute: its window is shorter than the time in
+      # "for", so a first boot that has to try twice does not fire. It takes
+      # every message of server-tls but the two of a run that succeeds, and
+      # that of systemctl when nginx refuses the files.
+      - uid: qdb-server-certificate
+        title: Server certificate needs attention
+        condition: B
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+          category: monitoring
+        annotations:
+          summary: "The monitoring server {{ $labels.host }} has a problem with its certificate or push tokens"
+          description: >-
+            Observed: {{ $values.A.Value }} messages of server-tls. The certificate in the TLS secret ends soon or the nodes
+            will not trust it, or the server cannot apply its two secrets. nginx may not start after the next boot.
+            First check: "journalctl -u qdb-observability-tls" on the monitoring server names the reason.
+        data:
+          - refId: A
+            datasourceUid: loki
+            queryType: instant
+            relativeTimeRange: { from: 3600, to: 0 }
+            model:
+              refId: A
+              queryType: instant
+              expr: >-
+                sum by (cluster, host) (count_over_time({source="monitoring", unit="qdb-observability-tls.service"}
+                |= "the certificate in the TLS secret" [1h]))
+                or sum by (cluster, host) (count_over_time({source="monitoring", unit="qdb-observability-tls.service"}
+                |~ "^server-tls: |ob for nginx.service failed"
+                !~ "^server-tls: (certificate for|the push secret has the CA)" [3m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
 
       # The time in "for" is longer than the window, so what goes wrong while
       # the server starts does not fire.

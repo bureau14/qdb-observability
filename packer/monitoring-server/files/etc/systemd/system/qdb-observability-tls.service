@@ -1,0 +1,25 @@
+[Unit]
+Description=Apply the certificate of the server and the accepted push tokens
+Documentation=https://github.com/bureau14/qdb-observability
+# Separate from the units for the stores and Grafana: it needs no data
+# volume, and while its secrets cannot be read only nginx waits.
+Requires=qdb-observability-settings.service
+After=qdb-observability-settings.service network-online.target
+Wants=network-online.target
+
+# No RemainAfterExit: the timer and the rotate commands of server-tls start
+# this unit again.
+[Service]
+Type=oneshot
+TimeoutStartSec=300
+# A first boot fills the secrets, and the instance role can take a moment to
+# become usable. systemd tries again until they can be read.
+Restart=on-failure
+RestartSec=30
+ExecStart=/usr/local/lib/qdb-observability/server-tls apply
+# Starts nginx, or has it load the new files. A nginx that refuses them goes
+# on with the old ones, and this unit fails.
+ExecStartPost=/usr/bin/systemctl reload-or-restart nginx.service
+
+[Install]
+WantedBy=multi-user.target

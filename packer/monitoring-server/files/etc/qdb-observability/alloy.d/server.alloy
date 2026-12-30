@@ -1,6 +1,7 @@
-// Loaded on the monitoring server only: the metrics and the journal of
-// Prometheus, Loki and Grafana themselves. Uses the destinations that
-// base.alloy of the node component defines.
+// Loaded on the monitoring server only: the metrics of Prometheus, Loki and
+// Grafana themselves, and the journal of these, of nginx and of the units that
+// configure them. Uses the destinations that base.alloy of the node component
+// defines.
 
 // The cluster is set on the targets, as in base.alloy: a label of that name
 // in what a service exposes must not replace it.
@@ -25,14 +26,15 @@ loki.relabel "monitoring" {
 
 loki.source.journal "monitoring" {
   // Several matches on one field mean any of them.
-  matches       = "_SYSTEMD_UNIT=prometheus.service _SYSTEMD_UNIT=loki.service _SYSTEMD_UNIT=grafana-server.service _SYSTEMD_UNIT=qdb-observability-server.service _SYSTEMD_UNIT=qdb-observability-grafana.service _SYSTEMD_UNIT=qdb-observability-grafana-password.service"
+  matches       = "_SYSTEMD_UNIT=prometheus.service _SYSTEMD_UNIT=loki.service _SYSTEMD_UNIT=grafana-server.service _SYSTEMD_UNIT=nginx.service _SYSTEMD_UNIT=qdb-observability-settings.service _SYSTEMD_UNIT=qdb-observability-tls.service _SYSTEMD_UNIT=qdb-observability-server.service _SYSTEMD_UNIT=qdb-observability-grafana.service _SYSTEMD_UNIT=qdb-observability-grafana-password.service"
   max_age       = "12h"
   labels        = {source = "monitoring"}
   relabel_rules = loki.relabel.monitoring.rules
   forward_to    = [loki.process.monitoring.receiver]
 }
 
-// All three services log key=value pairs with a level among them.
+// The three services and the push log of nginx have key=value pairs with a
+// level among them. The level of any other line is unknown.
 loki.process "monitoring" {
   forward_to = [loki.write.server.receiver]
 
