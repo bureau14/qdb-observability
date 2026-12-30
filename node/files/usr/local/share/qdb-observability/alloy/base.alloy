@@ -18,6 +18,15 @@ logging {
 prometheus.remote_write "server" {
   endpoint {
     url = sys.env("QDB_OBS_REMOTE_WRITE_URL")
+
+    // Both files are read again on every request. Without a push secret the
+    // two names are empty: no token is sent, and an https server needs a
+    // certificate that this host trusts by itself.
+    bearer_token_file = sys.env("QDB_OBS_PUSH_TOKEN_FILE")
+
+    tls_config {
+      ca_file = sys.env("QDB_OBS_PUSH_CA_FILE")
+    }
   }
 
   // For a fragment that sets no cluster on its targets. An external label
@@ -30,7 +39,8 @@ prometheus.remote_write "server" {
 
 loki.write "server" {
   endpoint {
-    url = sys.env("QDB_OBS_LOKI_URL")
+    url               = sys.env("QDB_OBS_LOKI_URL")
+    bearer_token_file = sys.env("QDB_OBS_PUSH_TOKEN_FILE")
 
     // While the server cannot be reached, or answers 429 or 5xx, a batch is
     // tried again without limit and reading the logs waits. The default of
@@ -41,6 +51,10 @@ loki.write "server" {
     // during an outage loses them. The write-ahead log of loki.write would
     // keep them, but it is experimental in this version of Alloy.
     max_backoff_retries = 0
+
+    tls_config {
+      ca_file = sys.env("QDB_OBS_PUSH_CA_FILE")
+    }
   }
 
   external_labels = {

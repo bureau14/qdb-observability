@@ -12,6 +12,8 @@
 #     qdb_rest metrics and the logs to the monitoring server
 #   - qdb-stats-collector, which reads the statistics of the local qdbd
 #   - with --qdb-version, the QuasarDB C API library that the collector loads
+#   - a timer that fetches the token and the CA for the pushes, and the aws
+#     command, which reads them and the monitoring user's key from their secrets
 
 set -eu
 umask 022
@@ -28,6 +30,8 @@ ALLOY_OVERRIDE=/etc/systemd/system/alloy.service.d/qdb-observability.conf
 FILES="
 etc/systemd/system/alloy.service.d/qdb-observability.conf
 etc/systemd/system/qdb-observability-node.service
+etc/systemd/system/qdb-observability-push-credential.service
+etc/systemd/system/qdb-observability-push-credential.timer
 etc/systemd/system/qdb-stats-collector.service
 usr/local/lib/qdb-observability/node-configure
 usr/local/lib/qdb-observability/qdb_stats_collector.py
@@ -102,7 +106,7 @@ apt_install() {
 install_prerequisites() {
   export DEBIAN_FRONTEND=noninteractive
   apt_update
-  apt_install ca-certificates curl python3
+  apt_install --no-install-recommends ca-certificates curl python3 awscli
 }
 
 # download URL FILE
@@ -166,7 +170,8 @@ create_collector_user() {
 
 enable_units() {
   systemctl daemon-reload
-  systemctl enable qdb-observability-node.service qdb-stats-collector.service alloy.service
+  systemctl enable qdb-observability-node.service qdb-stats-collector.service alloy.service \
+    qdb-observability-push-credential.timer
 }
 
 while [ $# -gt 0 ]; do

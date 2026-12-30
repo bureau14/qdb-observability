@@ -531,16 +531,26 @@ provisioner "shell" {
 
 `--qdb-version` is the QuasarDB version of the node. Leave it out on a host
 without `qdbd`, such as a host that only runs `qdb_rest`. The installer adds
-Grafana Alloy, the statistics collector and, with `--qdb-version`, the
-QuasarDB C API library of that version (36 MB). It enables its services and
-starts nothing: without the settings file below the component stays idle.
+Grafana Alloy, the statistics collector, the `aws` command of Debian and,
+with `--qdb-version`, the QuasarDB C API library of that version (36 MB). It
+enables its services and starts nothing: without the settings file below the
+component stays idle.
 
 Running the installer again updates the installation. When that upgrades
-Alloy, the Alloy package restarts a running Alloy. The installer refuses a
-host that already has an Alloy configuration or service override of its own,
-or an account `qdbobs` that is not a system account without a login shell.
-It adds the Grafana package repository to the host, as
-`/etc/apt/sources.list.d/grafana.list`.
+Alloy, the Alloy package restarts a running Alloy. The installer itself
+restarts nothing. On a host that is already up, reboot afterwards or run:
+
+```sh
+sudo systemctl restart qdb-observability-node alloy qdb-stats-collector
+```
+
+Until then the old version goes on running. Do it while the server can be
+reached, because a restarted Alloy loses what it still holds back.
+
+The installer refuses a host that already has an Alloy configuration or
+service override of its own, or an account `qdbobs` that is not a system
+account without a login shell. It adds the Grafana package repository to the
+host, as `/etc/apt/sources.list.d/grafana.list`.
 
 ### At deployment
 
@@ -557,18 +567,19 @@ write_files:
       QDB_OBS_USER_SECURITY_SECRET_ID=arn:aws:secretsmanager:...
 ```
 
-| Setting                           | Default                                      | Meaning                                                                                                                                        |
-| --------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `QDB_OBS_SERVER`                  | required, unless both URLs below are set     | Address of the monitoring server                                                                                                               |
-| `QDB_OBS_CLUSTER`                 | `quasardb`                                   | Value of the `cluster` label                                                                                                                   |
-| `QDB_OBS_HOST`                    | the hostname                                 | Value of the `instance` label of metrics and the `host` label of logs. Unique in the cluster: two hosts with one name mix their data           |
-| `QDB_OBS_QDBD`                    | `auto`                                       | Collect from `qdbd`: `true`, `false`, or `auto` when `/usr/bin/qdbd` exists                                                                    |
-| `QDB_OBS_REST`                    | `auto`                                       | Collect from `qdb_rest`, likewise                                                                                                              |
-| `QDB_OBS_USER_SECURITY_SECRET_ID` | none                                         | Secrets Manager secret that holds the monitoring user's security file                                                                          |
-| `QDB_OBS_USER_SECURITY_FILE`      | `/etc/qdb-observability/monitoring-user.key` | The same as a file on the node, used when no secret is set. When it is set, the file must exist                                                |
-| `QDB_OBS_CLUSTER_PUBLIC_KEY_FILE` | `/usr/share/qdb/cluster_public.key`          | Public key of a secured cluster                                                                                                                |
-| `QDB_OBS_NODE_URI`                | `auto`                                       | Address of the local node, one only; `auto` reads it from `qdbd.conf`, where it can be an address, an interface or a hostname                  |
-| `QDB_OBS_WRITE_PROBE`             | `false`                                      | Also write and remove one entry per scrape in the node's local storage and report `qdb_node_writable`. It does not test a write to the cluster |
+| Setting                           | Default                                      | Meaning                                                                                                                                               |
+| --------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `QDB_OBS_SERVER`                  | required, unless both URLs below are set     | Address of the monitoring server                                                                                                                      |
+| `QDB_OBS_PUSH_SECRET_ID`          | none                                         | Secrets Manager secret with a token and a CA for the pushes, see "The push credential". The monitoring server of this repository does not ask for one |
+| `QDB_OBS_CLUSTER`                 | `quasardb`                                   | Value of the `cluster` label                                                                                                                          |
+| `QDB_OBS_HOST`                    | the hostname                                 | Value of the `instance` label of metrics and the `host` label of logs. Unique in the cluster: two hosts with one name mix their data                  |
+| `QDB_OBS_QDBD`                    | `auto`                                       | Collect from `qdbd`: `true`, `false`, or `auto` when `/usr/bin/qdbd` exists                                                                           |
+| `QDB_OBS_REST`                    | `auto`                                       | Collect from `qdb_rest`, likewise                                                                                                                     |
+| `QDB_OBS_USER_SECURITY_SECRET_ID` | none                                         | Secrets Manager secret that holds the monitoring user's security file                                                                                 |
+| `QDB_OBS_USER_SECURITY_FILE`      | `/etc/qdb-observability/monitoring-user.key` | The same as a file on the node, used when no secret is set. When it is set, the file must exist                                                       |
+| `QDB_OBS_CLUSTER_PUBLIC_KEY_FILE` | `/usr/share/qdb/cluster_public.key`          | Public key of a secured cluster                                                                                                                       |
+| `QDB_OBS_NODE_URI`                | `auto`                                       | Address of the local node, one only; `auto` reads it from `qdbd.conf`, where it can be an address, an interface or a hostname                         |
+| `QDB_OBS_WRITE_PROBE`             | `false`                                      | Also write and remove one entry per scrape in the node's local storage and report `qdb_node_writable`. It does not test a write to the cluster        |
 
 For other paths and ports:
 
@@ -611,11 +622,60 @@ journalctl -b -u qdb-observability-node -u alloy -u qdb-stats-collector
 curl -s http://127.0.0.1:9471/metrics | grep -E '^qdb_(up|collector)'
 ```
 
+### The push credential
+
+This is for a server that asks for a token or whose certificate comes from a
+CA of its own. The monitoring server of this repository does neither: it
+takes plain HTTP, and a token that a node sends is ignored. Leave
+`QDB_OBS_PUSH_SECRET_ID` out for it.
+
+The secret holds a JSON object with two texts:
+
+```json
+{ "token": "<64 hexadecimal digits>", "ca": "<certificates in PEM form>" }
+```
+
+A secret without a token of this form is refused, and so is one whose `ca` is
+missing or is neither certificates nor an empty text.
+
+Alloy sends the token as `Authorization: Bearer <token>` with every push of
+metrics and logs, and accepts only a server certificate that one of the
+certificates in `ca` vouches for. An empty `ca` stands for the public CAs that
+Debian trusts. Set both URLs to `https://` addresses together with this
+setting: over `http://` the token travels in clear text.
+
+The node's role needs `secretsmanager:GetSecretValue` on the secret, and
+`kms:Decrypt` when a customer managed KMS key encrypts it.
+
+The secret is read before every start of Alloy and every 15 minutes, into the
+files `token` and `ca.crt` in `/var/lib/qdb-observability/push`, which only
+root and Alloy can read. Any process on the node that can use the node's role
+can read the secret itself, see [The key on the node](#the-key-on-the-node).
+
+Alloy takes new files without a restart, so a node follows a change of the
+secret within 20 minutes. To do it at once:
+
+```sh
+sudo systemctl start qdb-observability-push-credential
+```
+
+The command fails when the secret could not be used, also when the node still
+has files from before. Alloy goes on running either way.
+
+When the secret cannot be read or has another form, the node goes on with the
+files that it has, also after a reboot. A node that never had them sends no
+metrics and no logs: Alloy does not start, and tries again every 15 seconds.
+Both cases are in the journal:
+
+```sh
+sudo journalctl -b -u alloy -u qdb-observability-push-credential
+```
+
 ### The key on the node
 
-Reading from Secrets Manager needs the `aws` command on the node and
-`secretsmanager:GetSecretValue` on that secret in the node's role. A secret
-under a customer managed KMS key also needs `kms:Decrypt` on that key.
+Reading from Secrets Manager needs `secretsmanager:GetSecretValue` on that
+secret in the node's role. A secret under a customer managed KMS key also
+needs `kms:Decrypt` on that key.
 
 The key is read as root at every start of the collector, and handed over as a
 copy in memory, `/run/qdb-observability/user-security.key`, that only the
@@ -650,10 +710,16 @@ QDB_OBS_HOST=node-1
 ```
 
 Prometheus accepts the metrics only when it runs with
-`--web.enable-remote-write-receiver`. The nodes must reach both addresses. No
-setting exists for credentials. An `.alloy` file in
-`/etc/qdb-observability/alloy.d` is loaded next to the configuration of this
-component and can collect more.
+`--web.enable-remote-write-receiver`. The nodes must reach both addresses. For
+a server that asks for a bearer token, see
+[The push credential](#the-push-credential); no other kind of credential is
+supported. An `.alloy` file in `/etc/qdb-observability/alloy.d` is loaded next
+to the configuration of this component and can collect more.
+
+Most servers answer a wrong token with 401 or 403, and Alloy then drops the
+data of that push for good. When you change the token, let the server accept
+the old and the new one together until every node has read the new one, which
+takes up to 20 minutes.
 
 ### The monitoring user
 
