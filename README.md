@@ -108,9 +108,10 @@ nginx of Debian, together with the datasources, dashboards and alert rules under
 
 Both ways create the same resources from the same image: the instance, a
 network interface that keeps the server's address, an encrypted data volume,
-two security groups, an instance role, a policy for the roles of the nodes,
-and three empty secrets, which the server fills at its first boot: the
-Grafana admin password, the server's own CA, and what a node needs to push.
+an S3 bucket unless you name one, two security groups, an instance role, a
+policy for the roles of the nodes, and three empty secrets, which the server
+fills at its first boot: the Grafana admin password, the server's own CA, and
+what a node needs to push.
 
 Both tools report success when the resources exist, not when the server
 works, see "Check that the server is ready". On a new instance Grafana takes
@@ -219,6 +220,7 @@ The AWS CLI reads a parameter list as JSON only, hence the conversion with
 | `data_volume_size_gb`           | `ServerDataVolumeSizeGb`          | 50           | Holds all metrics and logs                                                          |
 | `data_volume_iops`              | `ServerDataVolumeIops`            | 3000         | From 3000 to 80000, at most 500 per GiB                                             |
 | `data_volume_throughput_mibps`  | `ServerDataVolumeThroughputMibps` | 125          | From 125 to 2000, at most 0.25 per IOPS                                             |
+| `bucket_name`                   | `ServerBucketName`                | created      | Existing bucket to use, see [The bucket](#the-bucket)                               |
 | `metrics_retention_days`        | `ServerMetricsRetentionDays`      | 30           | From 1 to 3650                                                                      |
 | `logs_retention_days`           | `ServerLogsRetentionDays`         | 30           | From 1 to 3650                                                                      |
 | `ui_ingress_cidr`               | `ServerUiIngressCidr`             | none         | Who may open Grafana (port 443)                                                     |
@@ -226,7 +228,7 @@ The AWS CLI reads a parameter list as JSON only, hence the conversion with
 | `ui_ingress_security_group_id`  | `ServerUiIngressSecurityGroupId`  | none         | The same, as a security group                                                       |
 | `ingest_ingress_cidr`           | `ServerIngestIngressCidr`         | none         | Who may reach the push port (8443), besides the members of the ingest clients group |
 | `ingest_ingress_prefix_list_id` | `ServerIngestIngressPrefixListId` | none         | The same, as a prefix list                                                          |
-| `kms_key_arn`                   | `ServerKmsKeyArn`                 | none         | Customer managed key for both volumes and the secrets                               |
+| `kms_key_arn`                   | `ServerKmsKeyArn`                 | none         | Customer managed key for both volumes, the secrets and a created bucket             |
 | `permissions_boundary_arn`      | `ServerPermissionsBoundaryArn`    | none         | Permissions boundary of the instance role                                           |
 | `alert_sns_topic_arn`           | `ServerAlertSnsTopicArn`          | none         | Existing standard SNS topic for alerts                                              |
 | `instance_enabled`              | `ServerInstanceEnabled`           | true         | See "Replace the image"                                                             |
@@ -269,8 +271,8 @@ would drop a recovery that follows its alert within five minutes.
 
 With `kms_key_arn` the key policy must allow the instance role and the roles
 of the nodes, for the secrets, and whoever deploys, for the volumes, to use
-the key. Decide before the first deployment: the data volume cannot change
-its key later.
+the key. The instance role also needs it for the bucket. Decide before the first
+deployment: the data volume cannot change its key later.
 
 `tags` and `--tags` reach every resource that can carry them. The `Name` tag
 is set for you, and one of your own is ignored. AWS allows 50 tags on a
@@ -293,6 +295,7 @@ Both have the same outputs:
 | `push_secret_arn`                 | `PushSecretArn`               | The secret with the push token and the CA certificate         |
 | `push_policy_arn`                 | `PushPolicyArn`               | The policy that lets a node read that secret                  |
 | `data_volume_id`                  | `DataVolumeId`                | The volume with all metrics and logs                          |
+| `bucket_name`                     | `BucketName`                  | The bucket, created or your own                               |
 | `iam_role_name`                   | `IamRoleName`                 | The role of the instance                                      |
 
 Read one with `tofu output -raw <name>`, or with
@@ -304,6 +307,59 @@ aws cloudformation describe-stacks --stack-name qdb-monitoring --output text \
 
 `instance_id` is null, and `InstanceId` absent, while the instance is
 disabled.
+
+### The bucket
+
+The deployment has an S3 bucket for metrics and logs, metrics below `mimir/`
+and logs below `loki/`. **The image does not use it yet**: it still keeps
+everything on the data volume, and the bucket stays empty.
+
+Without `bucket_name` the deployment creates the bucket. It is encrypted, with
+your key when `kms_key_arn` is set, admits no public access and no plain HTTP,
+and keeps no old versions. Its one lifecycle rule removes unfinished uploads
+after seven days.
+
+With `bucket_name` the server uses a bucket that you have, and the deployment
+changes nothing on it. What it needs:
+
+- It is in the account and the region of the server. The role of the server has
+  no right to a bucket of another account.
+- **No other running monitoring server uses it.** Two would show each other's
+  data, and the one with the shorter retention would delete the other's. A new
+  server can take over the bucket of an earlier one that no longer runs.
+- No lifecycle rule expires objects below `mimir/` or `loki/`. The server
+  deletes them itself when their retention ends.
+- Nothing else is stored below `mimir/` and `loki/`, now or later, except what an
+  earlier monitoring server left there.
+- With versioning, a rule deletes old versions and expired delete markers.
+  Otherwise everything that the server deletes stays, and costs money.
+- A rule removes unfinished uploads, as in a bucket that the deployment makes.
+- Nothing moves objects to an archive: no lifecycle rule to Glacier Flexible
+  Retrieval or Glacier Deep Archive, and no archive tier of Intelligent-Tiering.
+  The server cannot read an archived object.
+- Its policy does not demand encryption headers. The server sends none, and
+  leaves the encryption to the default of the bucket.
+- When it is encrypted with a customer managed key, the instance role can use
+  that key. The role has the right for `kms_key_arn` only. For another key,
+  attach a policy with `kms:Decrypt` and `kms:GenerateDataKey` to the role
+  `iam_role_name`. The key policy must allow the role in both cases.
+
+The server can read and change only what is below `mimir/` and `loki/`, but it
+can list the names of all objects in the bucket. A bucket of its own is best.
+
+Neither tool notices a bucket that does not exist or that belongs to somebody
+else. So check the name before you deploy, with the credentials of the account
+that gets the server. This fails unless the bucket is in that account, and
+prints its region as `BucketRegion`:
+
+```
+aws s3api head-bucket --bucket <bucket> --expected-bucket-owner \
+  "$(aws sts get-caller-identity --query Account --output text)"
+```
+
+Give the VPC a gateway endpoint for S3 and add it to the route table of the
+subnet. It costs nothing, and the traffic to the bucket then does not go
+through the NAT gateway, which charges for every gigabyte.
 
 ### Trust the certificate of the server
 
@@ -532,18 +588,53 @@ What a change does depends on the setting:
   the address go on. Nodes that push to an earlier name hold their data back
   until they have the new one as `QDB_OBS_SERVER`. See
   [A new DNS name while clusters are connected](#a-new-dns-name-while-clusters-are-connected).
+- **The bucket** (`bucket_name`): a stop and a start. The metrics and logs so far
+  stay in the old bucket, and Grafana no longer shows them. What is still on the
+  data volume would go to the new bucket, so clear it before you apply, as shown
+  below. A bucket that the deployment created and that holds objects is
+  not deleted. CloudFormation leaves it behind, and it no longer belongs to the
+  stack. With OpenTofu or Terraform, take it out of the state first, as shown
+  in [Remove](#remove). Otherwise they delete its settings, all but the block on
+  public access, and then report an error at every `apply` until it is empty.
 - **The permissions boundary**: the role changes in place.
 - **The KMS key** and **the availability zone** cannot change, see "Move to
-  another zone".
+  another zone". OpenTofu and Terraform do accept it when `kms_key_arn` is
+  emptied, but do not do that. The volumes keep their key, while the instance
+  role loses the right to use it, and the server can no longer read what is
+  already in the bucket. When it has to be, first attach a policy for the key to
+  the role, as for another key in [The bucket](#the-bucket). Also then, a bucket
+  that the deployment created encrypts new objects with a key of S3 and no longer
+  with yours.
 - **The name** must stay as it is. A new `name` in OpenTofu or Terraform
-  replaces the security groups, the role, the push policy and the secrets.
-  The old ingest clients group cannot be deleted while nodes carry it, and
-  nodes that know only the old group and the old push secret can no longer
-  push. A new stack name in CloudFormation
-  creates a second, separate deployment.
+  replaces the security groups, the role, the push policy and the secrets. It
+  also tries to replace a bucket that the deployment created. When that holds
+  objects, the `apply` deletes most settings of the bucket and then fails, as
+  with `bucket_name`. The old ingest clients group cannot be deleted while nodes
+  carry it, and nodes that know only the old group and the old push secret can
+  no longer push. A new stack name in CloudFormation creates a second, separate
+  deployment.
 
 None of these changes deletes the data volume. A shorter retention does
 delete what is older than the new limit.
+
+**Before the server gets another bucket**, clear what its stores keep on the
+data volume. First
+[check that everything is in the bucket](#check-that-everything-is-in-the-bucket).
+Leave the services stopped, delete the two directories, and then apply:
+
+```sh
+sudo rm -rf /var/lib/observability/stores/mimir /var/lib/observability/stores/loki
+```
+
+The server makes them again when the instance starts. If the apply does not get
+that far, run `sudo systemctl restart qdb-observability-server` before you start
+the services again. Mimir and Loki cannot make the directories themselves.
+
+Without this deletion the history is split between the buckets. Loki uploads
+index files to the new bucket, also those that the old one has, and they name
+logs that only the old bucket holds. Queries for those logs then fail. Mimir
+uploads only the metrics that the old bucket had not received. Those that it had
+received stay visible for a while, and then disappear.
 
 While the server is away the nodes hold back what they cannot deliver and
 send it when the server is back. This has limits. Metrics are held for about
@@ -757,12 +848,14 @@ aws secretsmanager restore-secret --secret-id <secret ARN>
 
 ### Protect the data
 
-Nothing protects the data volume and the secrets by default, so that a
-removal leaves nothing behind. For a server whose data matters, add
+Nothing protects the data volume and the secrets by default, so that a removal
+can delete everything. Only a bucket that holds objects is refused by both
+tools, and by then the rest is gone. For a server whose data matters, add
 protection that a removal must first take away.
 
-For CloudFormation, a stack policy refuses updates that replace or delete
-them, and termination protection refuses the deletion of the stack:
+For CloudFormation, a stack policy refuses updates that replace or delete the
+volume, the secrets or the bucket, and termination protection refuses the
+deletion of the stack:
 
 ```
 aws cloudformation set-stack-policy --stack-name qdb-monitoring \
@@ -777,6 +870,12 @@ the module. Use your own copy of the module and add a file
 
 ```hcl
 resource "aws_ebs_volume" "data" {
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_s3_bucket" "data" {
   lifecycle {
     prevent_destroy = true
   }
@@ -801,20 +900,94 @@ resource "aws_secretsmanager_secret" "push" {
 }
 ```
 
-Every plan that would delete one of them then fails. To remove the
-server, delete the file first.
+Every plan that would delete one of them then fails, except when the module call
+itself is gone from your configuration: the protection goes with it, and the
+`apply` deletes them.
+
+Before you [remove](#remove) the server, take the protection away. With OpenTofu
+or Terraform delete the file. With CloudFormation:
+
+```
+aws cloudformation update-termination-protection \
+  --stack-name qdb-monitoring --no-enable-termination-protection
+```
 
 ### Remove
 
+The order matters. AWS deletes no bucket that holds objects, and a server that
+runs goes on writing into its bucket, once more when it stops:
+
+1. Detach the ingest clients security group from every node and the push policy
+   from every role. AWS deletes neither while it is in use.
+2. Remove the instance alone: set `instance_enabled` to `false`, or
+   `ServerInstanceEnabled` to `"false"`, and apply or deploy.
+3. Delete the metrics and logs in the bucket. **Not when another server has
+   taken the bucket over**: this would delete the data of that server. Keep the
+   bucket then, as described below. The name is the output `bucket_name`
+   (`BucketName`). For a bucket that the deployment created:
+
+   ```
+   aws s3 rm s3://<bucket> --recursive
+   ```
+
+   The deployment never deletes a bucket of your own, so there you can leave out
+   this step. These two commands delete everything below the two prefixes,
+   whoever wrote it, also what an earlier monitoring server left there. Add
+   `--dryrun` first, to see the list and delete nothing:
+
+   ```
+   aws s3 rm s3://<bucket>/mimir/ --recursive
+   aws s3 rm s3://<bucket>/loki/ --recursive
+   ```
+
+   In a bucket with versioning they only add delete markers. The old versions
+   stay until the lifecycle rule of your bucket removes them.
+
+4. Remove the rest, with one of these. This deletes the data volume, the three
+   secrets and the bucket that the deployment created. When you protected them,
+   take that away first, see [Protect the data](#protect-the-data):
+
+   ```
+   tofu destroy
+   aws cloudformation delete-stack --stack-name qdb-monitoring
+   ```
+
+When the bucket still holds objects, step 4 fails at the bucket, and the data
+volume and the secrets are gone all the same. Empty the bucket and repeat
+step 4. After a failed `tofu destroy` the bucket has also lost settings: the
+encryption with your key, the rule for unfinished uploads and the policy that
+refuses plain HTTP. If you decide to keep it after all, set them again. The
+block on public access stays, when the last `apply` was with this version of the
+module. With CloudFormation the bucket still has all of them.
+
+**To keep a bucket that the deployment created**, leave out step 3. With
+OpenTofu or Terraform, take the bucket and its settings out of the state before
+step 4, and go on to the `destroy` directly, because an `apply` would create a
+new bucket. In the example root:
+
 ```
-tofu destroy
-aws cloudformation delete-stack --stack-name qdb-monitoring
+tofu state rm \
+  module.monitoring_server.aws_s3_bucket.data \
+  module.monitoring_server.aws_s3_bucket_lifecycle_configuration.data \
+  module.monitoring_server.aws_s3_bucket_policy.data \
+  module.monitoring_server.aws_s3_bucket_public_access_block.data \
+  module.monitoring_server.aws_s3_bucket_server_side_encryption_configuration.data
 ```
 
-Either one deletes the data volume with all metrics and logs, and the three
-secrets. Detach the ingest clients security group from every node and the push
-policy from every role first: AWS deletes neither while it is in use. The image and its snapshot
-stay until they are removed:
+With CloudFormation the deletion of the stack fails at the bucket while it holds
+objects. **An empty bucket is deleted.** After the failure, repeat the deletion
+and leave the bucket out. CloudFormation accepts that only for a stack in the
+state `DELETE_FAILED`:
+
+```
+aws cloudformation wait stack-delete-complete --stack-name qdb-monitoring
+aws cloudformation delete-stack --stack-name qdb-monitoring \
+  --retain-resources ServerBucket
+```
+
+The first command ends with an error once the deletion has failed.
+
+The image and its snapshot stay until they are removed:
 
 ```
 aws ec2 deregister-image --image-id ami-xxxxxxxxxxxxxxxxx --delete-associated-snapshots
@@ -1653,7 +1826,7 @@ volume must be large enough for them.
 ### One implementation for Terraform and CloudFormation
 
 All boot-time logic is in the image. Both templates create the same
-resources and hand the instance the same eight settings in the same way: a
+resources and hand the instance the same nine settings in the same way: a
 cloud-init `write_files` entry that writes
 `/etc/qdb-observability/server.env`. The user-data that the two render is
 identical for identical inputs.
@@ -1736,6 +1909,7 @@ current when the image is built.
   certificate of your own.
 - The data stays in one availability zone.
 - Alerts go to a standard SNS topic only, not to a FIFO topic.
-- Local storage only, no object storage backend.
+- Local storage only. The deployment has a bucket for metrics and logs, but the
+  image does not use it yet.
 - Debian 13 only.
 - Dashboards and alert rules change with a new image, not at run time.

@@ -25,6 +25,10 @@ subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
 # certificate. Set it before the first cluster pushes.
 # dns_name = "monitoring.example.com"
 
+# An existing bucket for metrics and logs, which no other running monitoring
+# server uses. Without it the deployment creates one.
+# bucket_name = "example-bucket"
+
 # A standard topic, not a FIFO topic.
 # alert_sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:example"
 
