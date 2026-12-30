@@ -1,6 +1,6 @@
 #!/bin/bash
-# What every image of this repository starts with: current packages and the
-# SSM agent, through which operators get a shell.
+# What every image of this repository starts with: current packages, automatic
+# security updates and the SSM agent, through which operators get a shell.
 #
 # Environment: DEB_ARCH (arm64 or amd64).
 
@@ -37,6 +37,21 @@ install_ssm_agent() {
   systemctl enable amazon-ssm-agent.service
 }
 
+# A running instance installs Debian's security updates every day. Debian's
+# own configuration also takes its other updates; apt adds the lists of all
+# files together, so that list is cleared first.
+configure_security_updates() {
+  apt-get install -y -q --no-install-recommends unattended-upgrades
+  printf '%s\n' \
+    'APT::Periodic::Update-Package-Lists "1";' \
+    'APT::Periodic::Unattended-Upgrade "1";' \
+    '#clear Unattended-Upgrade::Origins-Pattern;' \
+    'Unattended-Upgrade::Origins-Pattern:: "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";' \
+    >/etc/apt/apt.conf.d/52qdb-observability-security-updates
+  systemctl enable apt-daily.timer apt-daily-upgrade.timer
+}
+
 wait_for_package_lock
 upgrade_packages
+configure_security_updates
 install_ssm_agent
