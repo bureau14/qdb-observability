@@ -1,0 +1,116 @@
+// Always loaded: where data goes, and the metrics of the host itself.
+//
+// Every value comes from the environment that node-configure writes to
+// /run/qdb-observability/alloy.env. Nothing here names a node or a cluster.
+
+logging {
+  level  = "warn"
+  format = "logfmt"
+}
+
+// --- destinations: the monitoring server ----------------------------------
+
+//
+// While the server cannot be reached, metrics wait in a write-ahead log on
+// disk. It is cleaned up every two hours, and what waits can be lost then. A
+// restarted Alloy sends only samples taken after its start.
+
+prometheus.remote_write "server" {
+  endpoint {
+    url = sys.env("QDB_OBS_REMOTE_WRITE_URL")
+  }
+
+  // For a fragment that sets no cluster on its targets. An external label
+  // does not replace a label that is already there, so the scrapes of this
+  // component set the cluster themselves: a target label does win.
+  external_labels = {
+    cluster = sys.env("QDB_OBS_CLUSTER"),
+  }
+}
+
+loki.write "server" {
+  endpoint {
+    url = sys.env("QDB_OBS_LOKI_URL")
+
+    // While the server cannot be reached, or answers 429 or 5xx, a batch is
+    // tried again without limit and reading the logs waits. The default of
+    // ten tries gives the batch up after some eight minutes. A batch that
+    // the server refuses with another 4xx is dropped at once.
+    //
+    // The waiting batches are in memory only (up to 10 MiB): stopping Alloy
+    // during an outage loses them. The write-ahead log of loki.write would
+    // keep them, but it is experimental in this version of Alloy.
+    max_backoff_retries = 0
+  }
+
+  external_labels = {
+    cluster = sys.env("QDB_OBS_CLUSTER"),
+    host    = sys.env("QDB_OBS_HOST"),
+  }
+}
+
+// --- host metrics (the node_exporter that is built into Alloy) -------------
+
+prometheus.exporter.unix "host" { }
+
+discovery.relabel "host" {
+  targets = prometheus.exporter.unix.host.targets
+
+  rule {
+    target_label = "instance"
+    replacement  = sys.env("QDB_OBS_HOST")
+  }
+
+  rule {
+    target_label = "cluster"
+    replacement  = sys.env("QDB_OBS_CLUSTER")
+  }
+
+  // The exporter names its own job, which would win over job_name below.
+  rule {
+    target_label = "job"
+    replacement  = "node"
+  }
+}
+
+prometheus.scrape "host" {
+  targets         = discovery.relabel.host.output
+  job_name        = "node"
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.server.receiver]
+}
+
+// --- metrics of Alloy itself -------------------------------------------------
+//
+// What a healthy host scrape does not tell: metrics that wait or were dropped
+// (prometheus_remote_storage_*), log entries that were dropped
+// (loki_write_dropped_entries_total) and how far each log file was read
+// (loki_source_file_*).
+
+prometheus.exporter.self "alloy" { }
+
+discovery.relabel "alloy" {
+  targets = prometheus.exporter.self.alloy.targets
+
+  rule {
+    target_label = "instance"
+    replacement  = sys.env("QDB_OBS_HOST")
+  }
+
+  rule {
+    target_label = "cluster"
+    replacement  = sys.env("QDB_OBS_CLUSTER")
+  }
+
+  rule {
+    target_label = "job"
+    replacement  = "alloy"
+  }
+}
+
+prometheus.scrape "alloy" {
+  targets         = discovery.relabel.alloy.output
+  job_name        = "alloy"
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.server.receiver]
+}

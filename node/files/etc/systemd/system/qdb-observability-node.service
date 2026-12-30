@@ -1,0 +1,16 @@
+[Unit]
+Description=QuasarDB observability: configure the node-side collection
+Documentation=https://github.com/bureau14/qdb-observability
+# cloud-init writes the settings file in its network stage.
+After=cloud-init-network.service network-online.target
+Wants=network-online.target
+# An image that was given no settings collects nothing and fails nothing.
+ConditionPathExists=/etc/qdb-observability/node.env
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/qdb-observability/node-configure
+
+[Install]
+WantedBy=multi-user.target

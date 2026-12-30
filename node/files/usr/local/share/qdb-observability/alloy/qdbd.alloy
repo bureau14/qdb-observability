@@ -1,0 +1,150 @@
+// Loaded on a host that runs qdbd: its statistics, its log and the RocksDB LOG.
+
+// --- statistics, read by qdb-stats-collector on the loopback interface -----
+
+prometheus.scrape "qdbd" {
+  targets = [{
+    __address__ = sys.env("QDB_OBS_COLLECTOR_ADDRESS"),
+    cluster     = sys.env("QDB_OBS_CLUSTER"),
+    instance    = sys.env("QDB_OBS_HOST"),
+  }]
+  job_name        = "qdbd"
+  scrape_interval = "15s"
+  scrape_timeout  = "10s"
+  forward_to      = [prometheus.remote_write.server.receiver]
+}
+
+// --- qdbd log ---------------------------------------------------------------
+//
+// qdbd writes qdbd.log (tab separated: timestamp, pid, tid, level, message)
+// or, with local.logger.json_file_output, qdbd.json (one object per line).
+// Only the live files are followed. The copies qdbd renames at startup and
+// the ones logrotate makes have other names. While Alloy runs it reads a
+// renamed file to its end first. Lines that were not read when a file was
+// renamed while Alloy was stopped are lost.
+
+local.file_match "qdbd" {
+  path_targets = [
+    {__path__ = sys.env("QDB_OBS_QDBD_LOG_DIR") + "/qdbd.log", source = "qdbd"},
+    {__path__ = sys.env("QDB_OBS_QDBD_LOG_DIR") + "/qdbd.json", source = "qdbd"},
+  ]
+}
+
+loki.source.file "qdbd" {
+  targets    = local.file_match.qdbd.targets
+  forward_to = [loki.process.qdbd.receiver]
+}
+
+loki.process "qdbd" {
+  forward_to = [loki.write.server.receiver]
+
+  // A line that starts with neither a timestamp nor "{" continues the entry
+  // before it.
+  stage.multiline {
+    firstline     = `^(\{|\d{4}-\d{2}-\d{2}T)`
+    max_wait_time = "3s"
+  }
+
+  // Text format. Does nothing on a JSON line.
+  stage.regex {
+    expression = `^(?P<ts>\S+)\t(?P<pid>\d+)\t(?P<tid>\d+)\t(?P<level>[a-z]+)\t`
+  }
+
+  // JSON format. Does nothing on a text line, and nothing on a JSON line
+  // that qdbd cut off, which then keeps the time it was read at.
+  stage.json {
+    expressions = {
+      ts    = "timestamp",
+      level = "level",
+    }
+  }
+
+  // Without "skip" an entry that has no time of its own gets the time of the
+  // entry before it, which can be long ago.
+  stage.timestamp {
+    source            = "ts"
+    format            = "RFC3339Nano"
+    action_on_failure = "skip"
+  }
+
+  // qdbd levels: detailed, debug, info, warning, error, panic. Grafana does
+  // not know the first and the last. Any other text becomes "unknown", because
+  // each value of a label is a stream of its own in Loki.
+  stage.template {
+    source   = "level"
+    template = `{{ if eq .Value "panic" }}critical{{ else if eq .Value "detailed" }}trace{{ else if eq .Value "debug" "info" "warning" "error" }}{{ .Value }}{{ else }}unknown{{ end }}`
+  }
+
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+
+  // Loki refuses a longer entry (256 KB by default) as a whole.
+  stage.truncate {
+    rule {
+      limit  = "250KiB"
+      suffix = " [truncated]"
+    }
+  }
+}
+
+// --- RocksDB LOG --------------------------------------------------------------
+//
+// "2026/12/24-02:24:45.574208 281473306021920 [WARN] [db/x.cc:1] message".
+// The level tag is absent on informational lines. Storage stalls and errors
+// are reported here and nowhere else.
+
+local.file_match "rocksdb" {
+  path_targets = [
+    {__path__ = sys.env("QDB_OBS_ROCKSDB_LOG"), source = "rocksdb"},
+  ]
+}
+
+loki.source.file "rocksdb" {
+  targets    = local.file_match.rocksdb.targets
+  forward_to = [loki.process.rocksdb.receiver]
+}
+
+loki.process "rocksdb" {
+  forward_to = [loki.write.server.receiver]
+
+  // Option dumps and statistics tables span many lines.
+  stage.multiline {
+    firstline     = `^\d{4}/\d{2}/\d{2}-\d{2}:\d{2}:\d{2}\.\d+ `
+    max_wait_time = "3s"
+    max_lines     = 2000
+  }
+
+  stage.regex {
+    expression = `^(?P<ts>\d{4}/\d{2}/\d{2}-\d{2}:\d{2}:\d{2}\.\d{6}) \S+ (?:\[(?P<level>DEBUG|INFO|WARN|ERROR|FATAL|HEADER)\] )?`
+  }
+
+  // RocksDB writes local time without a zone.
+  stage.timestamp {
+    source            = "ts"
+    format            = "2006/01/02-15:04:05.000000"
+    location          = "Local"
+    action_on_failure = "skip"
+  }
+
+  stage.template {
+    source   = "level"
+    template = `{{ if eq .Value "WARN" }}warning{{ else if eq .Value "ERROR" }}error{{ else if eq .Value "FATAL" }}critical{{ else if eq .Value "DEBUG" }}debug{{ else }}info{{ end }}`
+  }
+
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+
+  // 2000 long lines can be more than Loki takes in one entry.
+  stage.truncate {
+    rule {
+      limit  = "250KiB"
+      suffix = " [truncated]"
+    }
+  }
+}
