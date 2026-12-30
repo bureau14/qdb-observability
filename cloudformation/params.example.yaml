@@ -37,8 +37,9 @@
 - ParameterKey: ServerRootVolumeSizeGb
   ParameterValue: "16"
 
+# Can grow later, but not shrink: a stack that has 50 has to keep 50.
 - ParameterKey: ServerDataVolumeSizeGb
-  ParameterValue: "50"
+  ParameterValue: "20"
 
 - ParameterKey: ServerDataVolumeIops
   ParameterValue: "3000"
