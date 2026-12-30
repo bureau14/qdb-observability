@@ -404,7 +404,8 @@ The nodes learn of another CA through the push secret, within 20 minutes.
 Until then they refuse the new certificate, hold their data back and send it
 afterwards. Before you do this with clusters connected, make sure that all of
 them push to the name and not to the address, which your certificate does not
-cover.
+cover, see
+[A new DNS name while clusters are connected](#a-new-dns-name-while-clusters-are-connected).
 
 ### Check that the server is ready
 
@@ -497,9 +498,12 @@ Do this only when the secret has a value: until then Grafana or nginx waits.
 `aws secretsmanager delete-resource-policy` takes the denial away again. A secret
 has one policy, which the first command replaces and the second removes as a
 whole. When it has statements of your own, keep them in what you put, and to take
-the denial away put the policy again without it. The push secret needs that before you give the server a certificate of another CA:
-the server has to write the CA there. Until it can, it keeps the old
-certificate, but only until the next boot.
+the denial away put the policy again without it. The push secret needs that
+before you give the server a certificate of another CA: the server has to write
+the CA there. Until it can, it keeps the old
+certificate, but only until the next boot. A new push token or a new CA of the
+server needs it too, see
+[Rotate certificates and credentials](#rotate-certificates-and-credentials).
 
 ### Change a setting
 
@@ -526,7 +530,8 @@ What a change does depends on the setting:
 - **The DNS name** (`dns_name`): a stop and a start. The server's own
   certificate then covers the address and the new name, so nodes that push to
   the address go on. Nodes that push to an earlier name hold their data back
-  until they have the new one as `QDB_OBS_SERVER`.
+  until they have the new one as `QDB_OBS_SERVER`. See
+  [A new DNS name while clusters are connected](#a-new-dns-name-while-clusters-are-connected).
 - **The permissions boundary**: the role changes in place.
 - **The KMS key** and **the availability zone** cannot change, see "Move to
   another zone".
@@ -607,6 +612,148 @@ aws ssm start-session --target "$(aws cloudformation describe-stacks \
 The instance role allows Session Manager and Run Command and no other part
 of Systems Manager: inventory, patching and State Manager associations need
 permissions that it does not have.
+
+### Rotate certificates and credentials
+
+| What                                                                       | When                                      | How                                                           |
+| -------------------------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------- |
+| [The server's certificate](#the-servers-certificate), signed by its own CA | Never by hand                             | The server makes a new one every day                          |
+| [The server's certificate](#the-servers-certificate), your own             | Before it expires                         | A new value in the TLS secret                                 |
+| [The push token](#the-push-token)                                          | After a leak, or as your rules ask        | `server-tls rotate-push`                                      |
+| [The CA of the server](#the-ca-of-the-server)                              | After a leak, or before its ten years end | `server-tls rotate-ca`                                        |
+| The Grafana admin password                                                 | As your rules ask                         | A new value in its secret, see [Sign in](#sign-in-to-grafana) |
+| The QuasarDB monitoring user's key                                         | As your rules ask                         | On the nodes, see [The key on the node](#the-key-on-the-node) |
+
+None of these needs a restart of a node. Where a node has to wait for a new
+token or CA, it holds its metrics and logs back and sends them afterwards. No
+data is lost as long as every node can read the push secret again within about
+two hours and Alloy is not restarted while it waits, see
+[what is lost when something stops](#transport-nodes-push).
+
+The commands for the server run in a [shell](#get-a-shell) on it. The two
+`rotate` commands write secrets: `rotate-push` the push secret, `rotate-ca` the
+TLS secret and the push secret. When you denied the instance role to do that, take
+the denial away first and put it back afterwards, see
+[Sign in to Grafana](#sign-in-to-grafana).
+
+#### The server's certificate
+
+There is nothing to do for a certificate that the server's own CA signed. To
+have a new one at once:
+
+```sh
+sudo systemctl restart qdb-observability-tls
+```
+
+[Trust the certificate of the server](#trust-the-certificate-of-the-server)
+shows how to use a certificate of your own. To renew it, put the new one into
+the TLS secret in the same way and run the command above, or wait for the next
+day. When the same CA signed it, the nodes notice nothing. With another CA
+they wait for up to 20 minutes, as after a rotation of the CA.
+
+#### The push token
+
+1. Make a new token:
+
+   ```sh
+   sudo /usr/local/lib/qdb-observability/server-tls rotate-push
+   ```
+
+   From then on the server accepts the new token and the one before it, so no
+   node is refused. When the server refuses the certificate in the TLS secret,
+   the command stops with the reason and makes no token. Put
+   [a good certificate](#trust-the-certificate-of-the-server) there first.
+
+2. Wait 20 minutes. By then every node has read the new token. A node that
+   could not read the secret goes on with the old one, and says so in its
+   journal: `sudo journalctl -u qdb-observability-push-credential`.
+3. After a leak, do step 1 a second time. The server accepts no more than two
+   tokens, so the leaked one is out within a minute.
+
+A node that still has a token from before is refused after the second time. It
+loses nothing until its buffers are full, but its data is missing until it can
+read the secret. The server names the address of such a node:
+
+```sh
+sudo journalctl -u nginx --since '20 minutes ago' | grep may_push=0
+```
+
+Every request on port 8443 without a valid token has such a line. That of a node
+has a `uri` that ends in `/push`.
+
+Leave 20 minutes between a new token and a new CA, or a certificate of another
+CA. The CA goes to the nodes through the same secret. The old token is then
+accepted only until the server reads its secrets again, at the next boot or within
+a day, and a node that still has it waits until it has read the secret. A new CA
+is also no way to shut out a leaked token: for that, do step 1 twice as above.
+
+#### The CA of the server
+
+`openssl x509 -in ca.crt -noout -enddate` shows when the ten years end.
+
+1. Make a new CA:
+
+   ```sh
+   sudo /usr/local/lib/qdb-observability/server-tls rotate-ca
+   ```
+
+   The server puts it into the push secret and uses a certificate of it at
+   once. This also replaces a certificate of your own, and is the way back
+   from one.
+
+2. The nodes refuse the server until they have read the new CA, for up to 20
+   minutes. In that time alerts such as "Host not reporting" fire. To make it
+   shorter, have all nodes read the secret now, from your own machine:
+
+   ```
+   aws ssm send-command --document-name AWS-RunShellScript \
+     --instance-ids <node> <node> \
+     --parameters 'commands=["systemctl start qdb-observability-push-credential"]'
+   ```
+
+3. Get the new `ca.crt` as shown in
+   [Trust the certificate of the server](#trust-the-certificate-of-the-server)
+   and import it into the browsers in place of the old one. After a leak, do
+   not leave the old one in any browser: whoever has its key can still pretend
+   to be any site there.
+4. After a leak of the key, also change [the push token](#the-push-token) twice, the
+   first time 20 minutes after step 1. Whoever has the key could pretend to be the
+   server to every node that still trusted the old CA, and read the token.
+
+#### A new DNS name while clusters are connected
+
+A node keeps the address or name that it was deployed with. Only the token and
+the CA reach it by themselves. In this order all of them go on pushing:
+
+1. Make the DNS record. When the nodes use an earlier name, prepare the
+   server for both names. With a certificate of your own, put one into the TLS
+   secret that covers the old name and the new one. With the server's own CA,
+   give the nodes the server's address as `QDB_OBS_SERVER` first: its
+   certificate covers the address and only one name.
+2. Set `dns_name` and apply.
+3. Give every node the new name as `QDB_OBS_SERVER`, see
+   [At deployment](#at-deployment).
+4. Only then, if you want one, give the server a certificate of your own that
+   covers only the new name.
+
+#### A secret that was made anew
+
+When a deployment had to make a secret again, for example because somebody had
+deleted it, the server fills it at its next boot. The new secret has another
+ARN. For the push secret, give every node the new one as
+`QDB_OBS_PUSH_SECRET_ID`; the policy `push_policy_arn` follows by itself. For
+the TLS secret the server makes a new CA, so steps 2 and 3 of
+[The CA of the server](#the-ca-of-the-server) apply.
+
+Only OpenTofu and Terraform make a deleted secret again, at the next `apply`.
+CloudFormation does not notice that one is gone, and without the TLS secret or
+the push secret nginx does not start at the next boot. Bring the secret back
+while Secrets Manager still keeps it, which is 30 days unless the deletion said
+otherwise. Its value and its ARN are then as before:
+
+```
+aws secretsmanager restore-secret --secret-id <secret ARN>
+```
 
 ### Protect the data
 
@@ -1128,6 +1275,58 @@ example `--set cluster=NAME --set host=NAME` for another host on Node.
 Both wait 30 seconds for Grafana to answer, or as long as `--wait SECONDS`
 says. On a new server Grafana answers before every rule was evaluated and
 before the first metrics and logs are in: give it a few minutes more.
+
+### Check what a node may do
+
+`check_ingestion.py` runs on a node and checks what the push port lets it do.
+An empty push with the token must reach Mimir and Loki, and one without a
+token or with a wrong one must be refused. So must a GET with the token of each
+path in a sample: queries, other ways to push, and the settings, the state and
+the metrics of the stores. That data arrives is what `check_server.py` with
+`--expect-qdbd-nodes` shows.
+
+The script takes the address, the token and the CA from the settings of Alloy
+and must run as root. Its pushes are empty, so no series and no log line of
+the node is stored.
+
+The script is one file and a node has no copy of it. This sends it to the node
+with Run Command, runs it there and prints the result. Run it from the root of
+the repository. Nothing is installed on the node; SSM Agent keeps its usual
+record of the command:
+
+```
+node=<instance id of a node>
+script="$(base64 < verify/check_ingestion.py | tr -d '\n')"
+command_id="$(aws ssm send-command --document-name AWS-RunShellScript \
+  --instance-ids "$node" \
+  --parameters "commands=[\"echo $script | base64 -d | python3 -\"]" \
+  --query Command.CommandId --output text)"
+aws ssm wait command-executed --command-id "$command_id" --instance-id "$node"
+aws ssm get-command-invocation --command-id "$command_id" --instance-id "$node" \
+  --query '[StandardOutputContent, StandardErrorContent]' --output text
+```
+
+It prints one line for each check and has the same exit status as the other
+two: 0, 1 or 2. Run Command calls the last two `Failed`, and `wait` then ends
+with an error; the last command shows why. Each run leaves about twenty
+refused requests in the journal of nginx on the server, some of them with
+`may_push=0`.
+
+A node reaches only port 8443, because the security group of the server admits
+it to nothing else. What the server itself would answer on the other ports is
+checked with `--all-ports`: Grafana's port must serve no plain HTTP, and the
+ports of Grafana, Prometheus, Loki and Alloy must refuse a connection. For
+the time of that check, both sides must allow every TCP port. A group of the node
+itself must let it out to them; the group of the test fixture does. And the group
+of the server must admit the node:
+
+```
+rule=(--group-id <security_group_id> --protocol tcp --port 0-65535 \
+  --cidr <address of the node>/32)
+aws ec2 authorize-security-group-ingress "${rule[@]}"
+# Run the check as above, with "python3 - --all-ports" in the command.
+aws ec2 revoke-security-group-ingress "${rule[@]}"
+```
 
 ## Test fixtures
 
