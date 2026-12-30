@@ -1,0 +1,15 @@
+# The dashboards are files in the image. To change one, change the file in
+# the repository and build a new image.
+apiVersion: 1
+
+providers:
+  - name: qdb-observability
+    folder: QuasarDB
+    type: file
+    # A dashboard whose file is gone from the image is deleted. Grafana's
+    # database is on the data volume and would keep it otherwise.
+    disableDeletion: false
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /usr/local/share/qdb-observability/dashboards

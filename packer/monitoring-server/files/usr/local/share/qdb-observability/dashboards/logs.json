@@ -1,0 +1,658 @@
+{
+  "id": null,
+  "uid": "qdb-logs",
+  "title": "QuasarDB / Logs",
+  "description": "Log lines of the QuasarDB nodes, the REST API and the monitoring server.",
+  "tags": ["quasardb"],
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 42,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "timepicker": {},
+  "annotations": { "list": [] },
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "QuasarDB dashboards",
+      "tags": ["quasardb"],
+      "asDropdown": false,
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "icon": "external link",
+      "tooltip": "",
+      "url": ""
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "cluster",
+        "label": "Cluster",
+        "type": "query",
+        "description": "Clusters that reported metrics in the selected time range or in the last 24 hours. Those with QuasarDB nodes come first, then the others, such as the monitoring server itself.",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": {
+          "qryType": 3,
+          "query": "query_result(sort_desc(count by (cluster) (present_over_time(up{job=\"qdbd\"}[$__range]) or present_over_time(up{job=\"qdbd\"}[1d])) or 0 * count by (cluster) (present_over_time(up{job=\"node\"}[$__range]) or present_over_time(up{job=\"node\"}[1d]))))",
+          "refId": "cluster"
+        },
+        "definition": "query_result(sort_desc(count by (cluster) (present_over_time(up{job=\"qdbd\"}[$__range]) or present_over_time(up{job=\"qdbd\"}[1d])) or 0 * count by (cluster) (present_over_time(up{job=\"node\"}[$__range]) or present_over_time(up{job=\"node\"}[1d]))))",
+        "refresh": 2,
+        "sort": 0,
+        "regex": "/cluster=\"([^\"]+)\"/",
+        "hide": 0,
+        "multi": false,
+        "includeAll": false,
+        "options": [],
+        "current": {}
+      },
+      {
+        "name": "log_host",
+        "label": "Host",
+        "description": "Not named host, because the dashboard links pass on every variable by name and All is not a host of the Node dashboard.",
+        "type": "query",
+        "datasource": { "type": "loki", "uid": "loki" },
+        "query": {
+          "refId": "log_host",
+          "type": 1,
+          "label": "host",
+          "stream": "{cluster=\"$cluster\"}"
+        },
+        "definition": "",
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "hide": 0,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+",
+        "options": [],
+        "current": { "text": ["All"], "value": ["$__all"] }
+      },
+      {
+        "name": "source",
+        "label": "Source",
+        "type": "query",
+        "datasource": { "type": "loki", "uid": "loki" },
+        "query": {
+          "refId": "source",
+          "type": 1,
+          "label": "source",
+          "stream": "{cluster=\"$cluster\"}"
+        },
+        "definition": "",
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "hide": 0,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+",
+        "options": [],
+        "current": { "text": ["All"], "value": ["$__all"] }
+      },
+      {
+        "name": "level",
+        "label": "Level",
+        "type": "query",
+        "description": "All also shows lines that carry no level label.",
+        "datasource": { "type": "loki", "uid": "loki" },
+        "query": {
+          "refId": "level",
+          "type": 1,
+          "label": "level",
+          "stream": "{cluster=\"$cluster\"}"
+        },
+        "definition": "",
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "hide": 0,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "options": [],
+        "current": { "text": ["All"], "value": ["$__all"] }
+      },
+      {
+        "name": "search",
+        "label": "Search",
+        "type": "textbox",
+        "description": "Not case sensitive. Empty matches every line. A backtick is not allowed.",
+        "query": "",
+        "hide": 0,
+        "options": [{ "selected": true, "text": "", "value": "" }],
+        "current": { "text": "", "value": "" }
+      },
+      {
+        "name": "search_as",
+        "label": "Search as",
+        "type": "custom",
+        "description": "How Search is read: as a regular expression, or as plain text in which no character is special.",
+        "query": "Regular expression : (?i), Plain text : (?i)\\Q",
+        "hide": 0,
+        "multi": false,
+        "includeAll": false,
+        "options": [
+          { "selected": true, "text": "Regular expression", "value": "(?i)" },
+          { "selected": false, "text": "Plain text", "value": "(?i)\\Q" }
+        ],
+        "current": { "text": "Regular expression", "value": "(?i)" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Overview",
+      "collapsed": false,
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 1 },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Log lines",
+      "description": "Lines in the selected time range that match all filters.",
+      "gridPos": { "x": 0, "y": 1, "w": 6, "h": 4 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "queryType": "instant",
+          "expr": "sum(count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `${search_as:raw}${search:raw}` [$__range])) or vector(0)",
+          "legendFormat": "lines"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "fixed", "fixedColor": "text" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Error lines",
+      "description": "Lines of level error or critical in the selected time range. The Level filter does not apply here.",
+      "gridPos": { "x": 6, "y": 1, "w": 6, "h": 4 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "queryType": "instant",
+          "expr": "sum(count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"error|critical\"} |~ `${search_as:raw}${search:raw}` [$__range])) or vector(0)",
+          "legendFormat": "error"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Warning lines",
+      "description": "Lines of level warning in the selected time range. The Level filter does not apply here.",
+      "gridPos": { "x": 12, "y": 1, "w": 6, "h": 4 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "queryType": "instant",
+          "expr": "sum(count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=\"warning\"} |~ `${search_as:raw}${search:raw}` [$__range])) or vector(0)",
+          "legendFormat": "warning"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Hosts with log lines",
+      "description": "Hosts that sent at least one matching line in the selected time range.",
+      "gridPos": { "x": 18, "y": 1, "w": 6, "h": 4 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "queryType": "instant",
+          "expr": "count(sum by (host) (count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `${search_as:raw}${search:raw}` [$__range]))) or vector(0)",
+          "legendFormat": "hosts"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": { "mode": "fixed", "fixedColor": "text" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 6,
+      "type": "row",
+      "title": "Volume",
+      "collapsed": false,
+      "gridPos": { "x": 0, "y": 5, "w": 24, "h": 1 },
+      "panels": []
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Log lines by level",
+      "description": "Lines per bar.",
+      "gridPos": { "x": 0, "y": 6, "w": 12, "h": 8 },
+      "maxDataPoints": 100,
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "queryType": "range",
+          "expr": "sum by (level) (count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `${search_as:raw}${search:raw}` [$__auto]))",
+          "legendFormat": "{{level}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "showPoints": "never",
+            "stacking": { "mode": "normal", "group": "A" }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "critical" },
+            "properties": [
+              {
+                "id": "color",
+                "value": { "mode": "fixed", "fixedColor": "purple" }
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "error" },
+            "properties": [
+              {
+                "id": "color",
+                "value": { "mode": "fixed", "fixedColor": "red" }
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "warning" },
+            "properties": [
+              {
+                "id": "color",
+                "value": { "mode": "fixed", "fixedColor": "yellow" }
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "info" },
+            "properties": [
+              {
+                "id": "color",
+                "value": { "mode": "fixed", "fixedColor": "green" }
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "debug" },
+            "properties": [
+              {
+                "id": "color",
+                "value": { "mode": "fixed", "fixedColor": "blue" }
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "trace" },
+            "properties": [
+              {
+                "id": "color",
+                "value": { "mode": "fixed", "fixedColor": "light-blue" }
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "unknown" },
+            "properties": [
+              {
+                "id": "color",
+                "value": { "mode": "fixed", "fixedColor": "gray" }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": ["sum"]
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Log lines by source",
+      "description": "Lines per bar.",
+      "gridPos": { "x": 12, "y": 6, "w": 12, "h": 8 },
+      "maxDataPoints": 100,
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "queryType": "range",
+          "expr": "sum by (source) (count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `${search_as:raw}${search:raw}` [$__auto]))",
+          "legendFormat": "{{source}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "showPoints": "never",
+            "stacking": { "mode": "normal", "group": "A" }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": ["sum"]
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Busiest hosts and sources",
+      "description": "The ten host and source pairs with the most matching lines in the selected time range.",
+      "gridPos": { "x": 0, "y": 14, "w": 12, "h": 7 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "queryType": "instant",
+          "expr": "topk(10, sum by (host, source) (count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `${search_as:raw}${search:raw}` [$__range])))",
+          "legendFormat": "{{host}} {{source}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": { "mode": "fixed", "fixedColor": "blue" }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Lines" },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": { "Time": true },
+            "indexByName": { "host": 0, "source": 1, "Value #A": 2 },
+            "renameByName": {
+              "host": "Host",
+              "source": "Source",
+              "Value #A": "Lines"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [{ "displayName": "Lines", "desc": true }]
+      }
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Hosts and sources with the most warnings and errors",
+      "description": "The ten host and source pairs with the most lines of level warning or above. The Level filter does not apply here.",
+      "gridPos": { "x": 12, "y": 14, "w": 12, "h": 7 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "queryType": "instant",
+          "expr": "topk(10, sum by (host, source) (count_over_time({cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"warning|error|critical\"} |~ `${search_as:raw}${search:raw}` [$__range])))",
+          "legendFormat": "{{host}} {{source}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "none",
+          "color": { "mode": "fixed", "fixedColor": "orange" }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Lines" },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": { "Time": true },
+            "indexByName": { "host": 0, "source": 1, "Value #A": 2 },
+            "renameByName": {
+              "host": "Host",
+              "source": "Source",
+              "Value #A": "Lines"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [{ "displayName": "Lines", "desc": true }]
+      }
+    },
+    {
+      "id": 11,
+      "type": "row",
+      "title": "Log lines",
+      "collapsed": false,
+      "gridPos": { "x": 0, "y": 21, "w": 24, "h": 1 },
+      "panels": []
+    },
+    {
+      "id": 12,
+      "type": "logs",
+      "title": "All matching lines",
+      "description": "Newest first, at most 500 lines. For older ones, narrow the time range or open the query in Explore.",
+      "gridPos": { "x": 0, "y": 22, "w": 24, "h": 14 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 500,
+          "expr": "{cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"$level\"} |~ `${search_as:raw}${search:raw}`"
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 13,
+      "type": "logs",
+      "title": "Warnings and errors",
+      "description": "Lines of level warning, error or critical, newest first, at most 500 lines. The Level filter does not apply here.",
+      "gridPos": { "x": 0, "y": 36, "w": 24, "h": 12 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 500,
+          "expr": "{cluster=\"$cluster\", host=~\"$log_host\", source=~\"$source\", level=~\"warning|error|critical\"} |~ `${search_as:raw}${search:raw}`"
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    }
+  ]
+}
