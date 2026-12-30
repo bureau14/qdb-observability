@@ -1,0 +1,68 @@
+# monitoring-server
+
+One QuasarDB monitoring server in an existing VPC. The
+[README of the repository](../../../README.md) explains how to build the
+image, what each setting does later, and how to protect and remove the
+server.
+
+```hcl
+module "monitoring_server" {
+  source = "github.com/bureau14/qdb-observability//terraform/modules/monitoring-server"
+
+  name      = "qdb-monitoring"
+  ami_id    = "ami-xxxxxxxxxxxxxxxxx"
+  vpc_id    = "vpc-xxxxxxxxxxxxxxxxx"
+  subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
+
+  ui_ingress_cidr = "10.0.0.10/32"
+}
+```
+
+It needs OpenTofu or Terraform 1.6 or newer and the AWS provider 6.10 or
+newer. Set an upper bound for the provider in your root.
+
+## Inputs
+
+| Name                            | Type          | Default        | Meaning                                                        |
+| ------------------------------- | ------------- | -------------- | -------------------------------------------------------------- |
+| `name`                          | `string`      | required       | Prefix of every `Name` tag. Must not change later              |
+| `ami_id`                        | `string`      | required       | The monitoring server image                                    |
+| `vpc_id`                        | `string`      | required       | Existing VPC                                                   |
+| `subnet_id`                     | `string`      | required       | Existing private subnet with a route to the AWS APIs           |
+| `private_ip`                    | `string`      | `""`           | Fixed address of the server. Empty lets AWS choose             |
+| `instance_type`                 | `string`      | `"t4g.medium"` | Must have the architecture of the image                        |
+| `instance_enabled`              | `bool`        | `true`         | `false` removes the instance and keeps everything else         |
+| `root_volume_size_gb`           | `number`      | `16`           | At least the size of the root snapshot of the image            |
+| `data_volume_size_gb`           | `number`      | `50`           | Volume for all metrics and logs                                |
+| `data_volume_iops`              | `number`      | `3000`         | From 3000 to 80000                                             |
+| `data_volume_throughput_mibps`  | `number`      | `125`          | From 125 to 2000                                               |
+| `metrics_retention_days`        | `number`      | `30`           | From 1 to 3650                                                 |
+| `logs_retention_days`           | `number`      | `30`           | From 1 to 3650                                                 |
+| `ui_ingress_cidr`               | `string`      | `""`           | IPv4 CIDR that may open Grafana                                |
+| `ui_ingress_prefix_list_id`     | `string`      | `""`           | Prefix list that may open Grafana                              |
+| `ui_ingress_security_group_id`  | `string`      | `""`           | Security group whose members may open Grafana                  |
+| `ingest_ingress_cidr`           | `string`      | `""`           | IPv4 CIDR that may push, and read, metrics and logs            |
+| `ingest_ingress_prefix_list_id` | `string`      | `""`           | Prefix list that may push, and read, metrics and logs          |
+| `kms_key_arn`                   | `string`      | `""`           | Customer managed key for both volumes and the secret           |
+| `permissions_boundary_arn`      | `string`      | `""`           | Permissions boundary of the instance role                      |
+| `alert_sns_topic_arn`           | `string`      | `""`           | Standard SNS topic for alerts                                  |
+| `tags`                          | `map(string)` | `{}`           | Tags for every resource that can carry them. `Name` is ignored |
+
+The five ingress settings must be known at plan time, because they decide
+which rules exist. Create a prefix list or a security group that you pass in
+an earlier apply.
+
+## Outputs
+
+| Name                              | Meaning                                    |
+| --------------------------------- | ------------------------------------------ |
+| `instance_id`                     | The instance, null while it is disabled    |
+| `private_ip`                      | The address that nodes push to             |
+| `grafana_url`                     | Where Grafana answers                      |
+| `remote_write_url`                | Where Prometheus takes metrics             |
+| `loki_push_url`                   | Where Loki takes logs                      |
+| `security_group_id`               | The group of the server                    |
+| `ingest_client_security_group_id` | The group whose members may push           |
+| `admin_secret_arn`                | The secret with the Grafana admin password |
+| `data_volume_id`                  | The volume with all metrics and logs       |
+| `iam_role_name`                   | The role of the instance                   |

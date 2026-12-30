@@ -1,0 +1,501 @@
+# The monitoring server: one instance, its data volume, its address and its
+# access rules. cloudformation/monitoring-server.yaml creates the same
+# resources; a change here belongs there too.
+
+data "aws_subnet" "server" {
+  id = var.subnet_id
+}
+
+# Both describe what a new instance needs, so they are not read while there is
+# to be none. That also keeps the rest manageable after the image is gone.
+data "aws_ami" "server" {
+  count = var.instance_enabled ? 1 : 0
+
+  include_deprecated = true
+
+  filter {
+    name   = "image-id"
+    values = [var.ami_id]
+  }
+}
+
+data "aws_ec2_instance_type" "server" {
+  count = var.instance_enabled ? 1 : 0
+
+  instance_type = var.instance_type
+}
+
+locals {
+  # AWS keeps the first four addresses and the last one of every subnet.
+  private_ip_is_usable = var.private_ip == "" ? true : try(
+    cidrsubnet("${var.private_ip}/${split("/", data.aws_subnet.server.cidr_block)[1]}", 0, 0) == data.aws_subnet.server.cidr_block
+    && !contains([for n in [0, 1, 2, 3, -1] : cidrhost(data.aws_subnet.server.cidr_block, n)], var.private_ip),
+    false
+  )
+
+  image_root_volume_size_gb = one(flatten([
+    for image in data.aws_ami.server : [
+      for d in image.block_device_mappings : tonumber(d.ebs["volume_size"]) if d.device_name == image.root_device_name
+    ]
+  ]))
+
+  # Whoever may push metrics may push logs, so the two ports always get the
+  # same rules.
+  ingest_ports = {
+    prometheus = 9090
+    loki       = 3100
+  }
+
+  # Security group rules have no Name of their own, so the caller's must not
+  # end up on them alone.
+  rule_tags = { for k, v in var.tags : k => v if k != "Name" }
+
+  # EC2 reserves group names that start with "sg-", and a valid name such as
+  # "sg-example" would give one.
+  group_name_prefix = startswith("${var.name}-", "sg-") ? "qdb-${var.name}" : var.name
+
+  # IAM allows 38 characters for a role name prefix. AWS appends a unique
+  # suffix, so a shortened name cannot collide.
+  iam_name_prefix = "${substr(var.name, 0, 30)}-server-"
+
+  # The AMI holds all boot logic; these settings are its only input. The text
+  # is byte for byte the one that the CloudFormation template renders.
+  user_data = <<-EOT
+    #cloud-config
+    write_files:
+      - path: /etc/qdb-observability/server.env
+        owner: root:root
+        permissions: "0644"
+        content: |
+          QDB_OBS_NAME=${var.name}
+          QDB_OBS_ADMIN_SECRET_ID=${aws_secretsmanager_secret.grafana_admin.arn}
+          QDB_OBS_ALERT_SNS_TOPIC_ARN=${var.alert_sns_topic_arn}
+          QDB_OBS_METRICS_RETENTION_DAYS=${var.metrics_retention_days}
+          QDB_OBS_LOGS_RETENTION_DAYS=${var.logs_retention_days}
+  EOT
+}
+
+## Security groups
+
+resource "aws_security_group" "server" {
+  name_prefix = "${local.group_name_prefix}-server-"
+  description = "QuasarDB monitoring server"
+  vpc_id      = var.vpc_id
+
+  tags = merge(var.tags, { Name = "${var.name}-server" })
+
+  # EC2 refuses to delete a group that a network interface still carries. The
+  # new group must exist first, so that the interface can move to it.
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# Membership is the permission: whoever carries this group may write metrics
+# and logs. The two ports have no authentication and serve more than the push
+# APIs: a member can also read everything that is stored, and can call the
+# operational endpoints of Loki, which flush it or shut its ingester down. It
+# cannot delete logs, because the image disables the delete API of Loki.
+# The group has no rules of its own, so attaching it to a QuasarDB node opens
+# nothing on that node and widens none of its egress. The empty lists make
+# Terraform remove any rule that is added by hand. The server group must not
+# have them: they would remove its separate rules.
+resource "aws_security_group" "ingest_clients" {
+  name_prefix = "${local.group_name_prefix}-ingest-clients-"
+  description = "Clients that may push metrics and logs to the QuasarDB monitoring server"
+  vpc_id      = var.vpc_id
+  ingress     = []
+  egress      = []
+
+  tags = merge(var.tags, { Name = "${var.name}-ingest-clients" })
+}
+
+## Security group rules: UI
+
+# Nothing reaches the UI unless the caller names a source.
+
+resource "aws_vpc_security_group_ingress_rule" "ui_cidr" {
+  count = var.ui_ingress_cidr == "" ? 0 : 1
+
+  security_group_id = aws_security_group.server.id
+  description       = "Grafana UI"
+  ip_protocol       = "tcp"
+  from_port         = 3000
+  to_port           = 3000
+  cidr_ipv4         = var.ui_ingress_cidr
+
+  tags = local.rule_tags
+}
+
+resource "aws_vpc_security_group_ingress_rule" "ui_prefix_list" {
+  count = var.ui_ingress_prefix_list_id == "" ? 0 : 1
+
+  security_group_id = aws_security_group.server.id
+  description       = "Grafana UI"
+  ip_protocol       = "tcp"
+  from_port         = 3000
+  to_port           = 3000
+  prefix_list_id    = var.ui_ingress_prefix_list_id
+
+  tags = local.rule_tags
+}
+
+resource "aws_vpc_security_group_ingress_rule" "ui_security_group" {
+  count = var.ui_ingress_security_group_id == "" ? 0 : 1
+
+  security_group_id            = aws_security_group.server.id
+  description                  = "Grafana UI"
+  ip_protocol                  = "tcp"
+  from_port                    = 3000
+  to_port                      = 3000
+  referenced_security_group_id = var.ui_ingress_security_group_id
+
+  tags = local.rule_tags
+}
+
+## Security group rules: ingestion
+
+resource "aws_vpc_security_group_ingress_rule" "ingest_clients" {
+  for_each = local.ingest_ports
+
+  security_group_id            = aws_security_group.server.id
+  description                  = "Ingestion, ${each.key}"
+  ip_protocol                  = "tcp"
+  from_port                    = each.value
+  to_port                      = each.value
+  referenced_security_group_id = aws_security_group.ingest_clients.id
+
+  tags = local.rule_tags
+}
+
+resource "aws_vpc_security_group_ingress_rule" "ingest_cidr" {
+  for_each = { for k, p in local.ingest_ports : k => p if var.ingest_ingress_cidr != "" }
+
+  security_group_id = aws_security_group.server.id
+  description       = "Ingestion, ${each.key}"
+  ip_protocol       = "tcp"
+  from_port         = each.value
+  to_port           = each.value
+  cidr_ipv4         = var.ingest_ingress_cidr
+
+  tags = local.rule_tags
+}
+
+resource "aws_vpc_security_group_ingress_rule" "ingest_prefix_list" {
+  for_each = { for k, p in local.ingest_ports : k => p if var.ingest_ingress_prefix_list_id != "" }
+
+  security_group_id = aws_security_group.server.id
+  description       = "Ingestion, ${each.key}"
+  ip_protocol       = "tcp"
+  from_port         = each.value
+  to_port           = each.value
+  prefix_list_id    = var.ingest_ingress_prefix_list_id
+
+  tags = local.rule_tags
+}
+
+## Security group rules: egress
+
+# The server calls Secrets Manager, Systems Manager and SNS, all over HTTPS and
+# at public addresses that are not fixed. The DNS and time services of the VPC
+# need no rule: security groups do not filter them.
+resource "aws_vpc_security_group_egress_rule" "https" {
+  security_group_id = aws_security_group.server.id
+  description       = "HTTPS to the AWS APIs"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  cidr_ipv4         = "0.0.0.0/0"
+
+  tags = local.rule_tags
+}
+
+## Grafana admin secret
+
+# Created without a value. The instance generates the password at first boot
+# and writes it here, so the password is never in the state or in user-data.
+resource "aws_secretsmanager_secret" "grafana_admin" {
+  name_prefix = "${var.name}-grafana-admin-"
+  description = "Grafana admin password of the QuasarDB monitoring server"
+  kms_key_id  = var.kms_key_arn == "" ? null : var.kms_key_arn
+
+  # Delete at once instead of after the default 30 days, so that a destroy
+  # leaves nothing behind. The password is worthless without the server, and
+  # CloudFormation deletes the secret in the same way, see
+  # aws-cloudformation/cloudformation-coverage-roadmap issue 1999.
+  recovery_window_in_days = 0
+
+  tags = merge(var.tags, { Name = "${var.name}-grafana-admin" })
+}
+
+## IAM
+
+data "aws_iam_policy_document" "assume_role" {
+  statement {
+    sid     = "AllowEc2AssumeRole"
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["ec2.amazonaws.com"]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "server" {
+  # Session Manager is the way in: the instance has no key pair and no open SSH
+  # port. These actions are what the agent needs for a session and for Run
+  # Command. The AWS managed policies add more, such as reads of every Systems
+  # Manager document in the account.
+  statement {
+    sid = "UseSessionManagerAndRunCommand"
+    actions = [
+      "ssm:UpdateInstanceInformation",
+      "ssmmessages:CreateControlChannel",
+      "ssmmessages:CreateDataChannel",
+      "ssmmessages:OpenControlChannel",
+      "ssmmessages:OpenDataChannel",
+      "ec2messages:AcknowledgeMessage",
+      "ec2messages:DeleteMessage",
+      "ec2messages:FailMessage",
+      "ec2messages:GetEndpoint",
+      "ec2messages:GetMessages",
+      "ec2messages:SendReply",
+    ]
+    resources = ["*"]
+  }
+
+  # Keeps an earlier password out of reach. A call that names no stage gets the
+  # current version, which is how the server reads the secret, so the condition
+  # must also hold when the stage is absent.
+  statement {
+    sid       = "ReadCurrentGrafanaAdminSecret"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [aws_secretsmanager_secret.grafana_admin.arn]
+
+    condition {
+      test     = "StringEqualsIfExists"
+      variable = "secretsmanager:VersionStage"
+      values   = ["AWSCURRENT"]
+    }
+  }
+
+  # Only the first boot writes the secret. The README shows how to take this
+  # permission away afterwards.
+  statement {
+    sid       = "WriteGrafanaAdminSecret"
+    actions   = ["secretsmanager:PutSecretValue"]
+    resources = [aws_secretsmanager_secret.grafana_admin.arn]
+  }
+
+  # Secrets Manager uses the key in the name of the caller. The key encrypts
+  # the volumes too, but that is no work of the server role. The context limits
+  # the role to this one secret.
+  dynamic "statement" {
+    for_each = var.kms_key_arn == "" ? [] : [var.kms_key_arn]
+
+    content {
+      sid       = "UseKeyOfGrafanaAdminSecret"
+      actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
+      resources = [statement.value]
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:EncryptionContext:SecretARN"
+        values   = [aws_secretsmanager_secret.grafana_admin.arn]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.alert_sns_topic_arn == "" ? [] : [var.alert_sns_topic_arn]
+
+    content {
+      sid       = "PublishAlerts"
+      actions   = ["sns:Publish"]
+      resources = [statement.value]
+    }
+  }
+}
+
+resource "aws_iam_role" "server" {
+  name_prefix          = local.iam_name_prefix
+  description          = "Role of the QuasarDB monitoring server"
+  assume_role_policy   = data.aws_iam_policy_document.assume_role.json
+  permissions_boundary = var.permissions_boundary_arn == "" ? null : var.permissions_boundary_arn
+
+  tags = merge(var.tags, { Name = "${var.name}-server" })
+}
+
+resource "aws_iam_role_policy" "server" {
+  name   = "server"
+  role   = aws_iam_role.server.id
+  policy = data.aws_iam_policy_document.server.json
+}
+
+resource "aws_iam_instance_profile" "server" {
+  name_prefix = local.iam_name_prefix
+  role        = aws_iam_role.server.name
+
+  tags = merge(var.tags, { Name = "${var.name}-server" })
+}
+
+## Data volume
+
+# Takes its zone from the subnet and not from the instance, so that it exists
+# while instance_enabled is false.
+resource "aws_ebs_volume" "data" {
+  availability_zone = data.aws_subnet.server.availability_zone
+  type              = "gp3"
+  size              = var.data_volume_size_gb
+  iops              = var.data_volume_iops
+  throughput        = var.data_volume_throughput_mibps
+  encrypted         = true
+  kms_key_id        = var.kms_key_arn == "" ? null : var.kms_key_arn
+
+  tags = merge(var.tags, { Name = "${var.name}-data" })
+
+  # A new zone or key would replace the volume and delete all metrics and logs.
+  # The zone also counts as new when a depends_on on the module call defers the
+  # subnet lookup, although nothing moved. A real move to another zone or key
+  # is refused by the network interface below.
+  lifecycle {
+    ignore_changes = [availability_zone, kms_key_id]
+  }
+}
+
+## Network interface
+
+# A resource of its own, so that the address the nodes push to survives a
+# replacement of the instance.
+# The provider keeps the interface when private_ip is set to the address it
+# already has, or is emptied. CloudFormation replaces it on every change of
+# that value.
+resource "aws_network_interface" "server" {
+  description     = "QuasarDB monitoring server"
+  subnet_id       = var.subnet_id
+  private_ips     = var.private_ip == "" ? null : [var.private_ip]
+  security_groups = [aws_security_group.server.id]
+
+  tags = merge(var.tags, { Name = "${var.name}-server" })
+
+  # What cannot work is refused at plan time, before the interface and the
+  # instance that uses it are replaced.
+  lifecycle {
+    precondition {
+      condition     = data.aws_subnet.server.vpc_id == var.vpc_id
+      error_message = "The subnet ${var.subnet_id} is not in the VPC ${var.vpc_id}."
+    }
+
+    # An interface inherits this setting from its subnet when it is created,
+    # and an instance that is launched with it then gets a public address.
+    precondition {
+      condition     = !data.aws_subnet.server.map_public_ip_on_launch
+      error_message = "The subnet ${var.subnet_id} assigns public IPv4 addresses. The server has no TLS and no authentication on its ingestion ports, so it needs a private subnet."
+    }
+
+    precondition {
+      condition     = local.private_ip_is_usable
+      error_message = "The private IP ${var.private_ip} is not a usable address of the subnet ${var.subnet_id}. AWS keeps the first four addresses and the last one."
+    }
+
+    precondition {
+      condition     = aws_ebs_volume.data.availability_zone == data.aws_subnet.server.availability_zone
+      error_message = "The data volume is in another availability zone than the subnet ${var.subnet_id}. A volume cannot move, see \"Move to another zone\" in the README."
+    }
+
+    precondition {
+      condition     = var.kms_key_arn == "" ? true : aws_ebs_volume.data.kms_key_id == var.kms_key_arn
+      error_message = "The data volume is encrypted with another key than ${var.kms_key_arn}. A volume cannot change its key."
+    }
+  }
+}
+
+## Instance
+
+# CloudFormation creates a replacement instance before it deletes the old one,
+# which cannot work while the old one holds the network interface and the data
+# volume. An AMI change there takes two updates: instance disabled, then
+# enabled with the new AMI. Terraform deletes first and needs no such step; it
+# has the same switch so that the two stay equivalent.
+resource "aws_instance" "server" {
+  count = var.instance_enabled ? 1 : 0
+
+  ami                  = var.ami_id
+  instance_type        = var.instance_type
+  iam_instance_profile = aws_iam_instance_profile.server.name
+  monitoring           = false
+
+  # The AMI applies the settings at every boot. A changed setting therefore
+  # needs the stop and start that the provider does on a user-data change, and
+  # not a new instance.
+  user_data                   = local.user_data
+  user_data_replace_on_change = false
+
+  # Whether the instance gets a public address depends on this interface, which
+  # is why a subnet that assigns them is refused there.
+  primary_network_interface {
+    network_interface_id = aws_network_interface.server.id
+  }
+
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
+
+  root_block_device {
+    volume_type           = "gp3"
+    volume_size           = var.root_volume_size_gb
+    encrypted             = true
+    kms_key_id            = var.kms_key_arn == "" ? null : var.kms_key_arn
+    delete_on_termination = true
+
+    # The name of the instance: CloudFormation can only copy the tags of the
+    # instance to its root volume.
+    tags = merge(var.tags, { Name = "${var.name}-server" })
+  }
+
+  tags = merge(var.tags, { Name = "${var.name}-server" })
+
+  # The first boot writes the admin secret, so the network and the permissions
+  # must be in place before the instance starts. The server waits ten minutes
+  # for its data volume, so that must exist too.
+  depends_on = [
+    aws_ebs_volume.data,
+    aws_iam_role_policy.server,
+    aws_vpc_security_group_egress_rule.https,
+  ]
+
+  # EC2 finds these mistakes only at launch, when a replaced instance is
+  # already gone. Here they fail the plan and the old one keeps running.
+  lifecycle {
+    precondition {
+      condition     = one(data.aws_ami.server[*].state) == "available"
+      error_message = "The image ${var.ami_id} is not available."
+    }
+
+    precondition {
+      condition     = contains(flatten(data.aws_ec2_instance_type.server[*].supported_architectures), one(data.aws_ami.server[*].architecture))
+      error_message = "The instance type ${var.instance_type} cannot run the image ${var.ami_id}, which is built for another architecture."
+    }
+
+    precondition {
+      condition     = var.root_volume_size_gb >= local.image_root_volume_size_gb
+      error_message = "The root volume is smaller than the root snapshot of the image ${var.ami_id}."
+    }
+  }
+}
+
+# The AMI looks for the data volume under this device name.
+resource "aws_volume_attachment" "data" {
+  count = var.instance_enabled ? 1 : 0
+
+  device_name = "/dev/sdf"
+  volume_id   = aws_ebs_volume.data.id
+  instance_id = aws_instance.server[0].id
+
+  # A volume that is still mounted does not detach. Stopping the instance
+  # first unmounts it cleanly.
+  stop_instance_before_detaching = true
+}

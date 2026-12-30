@@ -1,0 +1,42 @@
+# Copy to terraform.tfvars, which git ignores, and fill in your own values.
+# The module rejects the placeholders below.
+
+region = "us-east-1"
+name   = "qdb-monitoring"
+
+ami_id    = "ami-xxxxxxxxxxxxxxxxx"
+vpc_id    = "vpc-xxxxxxxxxxxxxxxxx"
+subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
+
+# Who may open Grafana. Without one of these three, nobody can. Every source
+# that is set is admitted, so name the narrowest one that works, such as the
+# range of a VPN or a single host. Never use 0.0.0.0/0: there is no TLS.
+# ui_ingress_cidr              = "10.0.0.10/32"
+# ui_ingress_prefix_list_id    = "pl-xxxxxxxxxxxxxxxxx"
+# ui_ingress_security_group_id = "sg-xxxxxxxxxxxxxxxxx"
+
+# Members of the ingest clients security group may always push. These admit
+# others, who can then also read everything that is stored.
+# ingest_ingress_cidr           = "10.0.0.10/32"
+# ingest_ingress_prefix_list_id = "pl-xxxxxxxxxxxxxxxxx"
+
+# A standard topic, not a FIFO topic.
+# alert_sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:example"
+
+# kms_key_arn              = "arn:aws:kms:us-east-1:111122223333:key/example"
+# permissions_boundary_arn = "arn:aws:iam::111122223333:policy/example"
+
+# The rest shows the defaults.
+# instance_type                = "t4g.medium"
+# instance_enabled             = true
+# private_ip                   = ""
+# root_volume_size_gb          = 16
+# data_volume_size_gb          = 50
+# data_volume_iops             = 3000
+# data_volume_throughput_mibps = 125
+# metrics_retention_days       = 30
+# logs_retention_days          = 30
+
+tags = {
+  Environment = "example"
+}
