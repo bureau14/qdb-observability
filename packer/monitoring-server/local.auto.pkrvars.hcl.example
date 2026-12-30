@@ -1,6 +1,7 @@
 # Copy to local.auto.pkrvars.hcl, which git ignores, and fill in your own
 # values. Packer loads *.auto.pkrvars.hcl by itself.
 
+# build.sh uses AWS_REGION in place of this one.
 region    = "us-east-1"
 vpc_id    = "vpc-xxxxxxxxxxxxxxxxx"
 subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
